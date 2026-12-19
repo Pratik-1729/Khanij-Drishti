@@ -17,7 +17,7 @@ export function TopBar({ role, onRole, view, onView }: {
         </div>
       </div>
       <nav className="topbar-nav" aria-label="Main navigation">
-        {(['terrain', 'operations'] as AppView[]).map((v) => (
+        {(['operations', 'terrain'] as AppView[]).map((v) => (
           <button key={v} className={view === v ? 'active' : ''} onClick={() => onView(v)}>
             {t(v === 'terrain' ? 'nav_terrain' : 'nav_operations')}
           </button>

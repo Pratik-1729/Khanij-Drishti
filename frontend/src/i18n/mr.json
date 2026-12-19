@@ -45,5 +45,11 @@
   "kpi_penalty": "ओळखलेला दंड",
   "kpi_days": "नोटीसपर्यंत सरासरी दिवस",
   "count_shown": "दाखवल्या",
-  "pick_area_for_imagery": "उपग्रह प्रतिमा पाहण्यासाठी क्षेत्र निवडा"
+  "pick_area_for_imagery": "उपग्रह प्रतिमा पाहण्यासाठी क्षेत्र निवडा",
+  "workflow_label": "तपास कार्यप्रवाह",
+  "workflow_select": "स्थळ निवडा",
+  "workflow_change": "बदल तपासा",
+  "workflow_terrain": "३D भूभाग पाहा",
+  "workflow_permit": "परवाना तपासा",
+  "workflow_case": "प्रकरण तयार करा"
 }

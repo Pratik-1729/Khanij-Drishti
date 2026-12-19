@@ -37,6 +37,39 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(result["grid"]["before_elevation_m"], result["grid"]["elevation_m"])
         self.assertEqual(result["metrics"]["potential_removed_m3"], 0)
 
+    def test_identical_surfaces_have_no_change(self):
+        dem = make_dem([[10, 11], [12, 13]])
+        result = analyze_dem_pair(dem, dem)
+        self.assertEqual(result["metrics"]["potential_removed_m3"], 0)
+        self.assertEqual(result["metrics"]["potential_fill_m3"], 0)
+        self.assertEqual(result["metrics"]["changed_area_m2"], 0)
+
+    def test_known_fill_volume(self):
+        before = make_dem([[10, 10], [10, 10]])
+        after = make_dem([[11, 11], [11, 11]])
+        result = analyze_dem_pair(before, after, min_change_m=0.1)
+        self.assertEqual(result["metrics"]["potential_removed_m3"], 0)
+        self.assertAlmostEqual(result["metrics"]["potential_fill_m3"], 14.4)
+        self.assertAlmostEqual(result["metrics"]["changed_area_m2"], 16)
+
+    def test_nodata_cells_are_excluded_from_pair_metrics(self):
+        before = make_dem([[10, -9999], [10, 10]])
+        after = make_dem([[9, 9], [10, 10]])
+        result = analyze_dem_pair(before, after, min_change_m=0.1)
+        self.assertEqual(result["metrics"]["valid_cells"], 3)
+        self.assertAlmostEqual(result["metrics"]["potential_removed_m3"], 3.6)
+        self.assertAlmostEqual(result["metrics"]["changed_area_m2"], 4)
+
+    def test_invalid_geotiff_is_rejected(self):
+        with self.assertRaisesRegex(TerrainInputError, "Could not read"):
+            build_dem_surface(b"not a GeoTIFF")
+
+    def test_different_projected_crs_is_rejected(self):
+        before = make_dem([[10, 11], [12, 13]], crs="EPSG:32643")
+        after = make_dem([[9, 10], [11, 12]], crs="EPSG:32644")
+        with self.assertRaisesRegex(TerrainInputError, "different CRSs"):
+            analyze_dem_pair(before, after)
+
     def test_misaligned_grids_are_rejected(self):
         before = make_dem([[10, 11], [12, 13]])
         after = make_dem([[9, 10], [11, 12]], transform=from_origin(500001, 2100000, 2, 2))

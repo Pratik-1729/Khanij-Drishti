@@ -56,7 +56,7 @@ DATA_CONTRACT.md  formats agreed between AI, backend and frontend
 
 The default **Terrain studio** view starts with a clearly labelled synthetic example so the MapLibre + Three.js interaction can be demoed without the private data share. Upload aligned before/after GeoTIFF DEMs in the right panel to run the preliminary change analysis. Inputs must use the same projected metre-based CRS, dimensions and pixel grid. The app reports cut/fill estimates, changed area and a threshold; it does not estimate uncertainty or infer legality.
 
-The 3D terrain basemap uses a configurable raster-DEM tileJSON URL. Set `VITE_TERRAIN_DEM_TILEJSON` and `VITE_TERRAIN_DEM_ENCODING` in `frontend/.env.local`; see `frontend/.env.example`. The default public MapLibre demo terrain tiles are for demonstration only. Select a production provider with appropriate attribution, availability and data-use terms for deployment.
+The 3D terrain basemap uses a configurable raster-DEM tileJSON URL. Set `VITE_TERRAIN_DEM_TILEJSON` and `VITE_TERRAIN_DEM_ENCODING` in `frontend/.env.local`; see `frontend/.env.example`. The default public MapLibre demo terrain tiles are for demonstration only. Select a production provider with appropriate attribution, availability and data-use terms for deployment. Set `VITE_TERRAIN_DEMO_ENABLED=false` in `frontend/.env.local` for Vite development, or in the Compose `.env` before building the web image, to hide the synthetic terrain fixture and require an uploaded DEM before showing a surface.
 
 For offline conversion, install `api/requirements.txt` and run:
 

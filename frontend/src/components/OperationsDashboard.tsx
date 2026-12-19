@@ -23,6 +23,8 @@ export default function OperationsDashboard() {
   const [layerId, setLayerId] = useState('');
   const [basemap, setBasemap] = useState<Basemap>('streets');
   const [toggles, setToggles] = useState<LayerToggles>({ aois: true, permits: true, alerts: true });
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [mapRevision, setMapRevision] = useState(0);
 
   useEffect(() => {
     Promise.all([api.aois(), api.permits()])
@@ -31,28 +33,41 @@ export default function OperationsDashboard() {
   }, []);
 
   useEffect(() => {
+    let current = true;
     setLoadingAlerts(true);
+    setAlerts(null);
+    setError(null);
     const district = filters.district || undefined;
     Promise.all([
       api.alerts({ district, status: filters.status ? statusQuery(filters.status) : undefined,
         outside_permit: filters.outsideOnly || undefined, aoi: selectedAoi ?? undefined }),
       api.kpis(district),
     ])
-      .then(([a, k]) => { setAlerts(a); setKpis(k); setError(null); })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoadingAlerts(false));
+      .then(([a, k]) => {
+        if (!current) return;
+        setAlerts(a);
+        setKpis(k);
+        setSelectedAlert((selected) => selected && a.features.some((item) => item.properties.alert_id === selected) ? selected : null);
+        setError(null);
+      })
+      .catch((e) => { if (current) setError(String(e)); })
+      .finally(() => { if (current) setLoadingAlerts(false); });
+    return () => { current = false; };
   }, [filters, selectedAoi]);
 
   useEffect(() => {
+    let current = true;
     setLayers([]);
     setLayerId('');
-    if (!selectedAoi) return;
+    if (!selectedAoi) return () => { current = false; };
     api.layers(selectedAoi).then((items) => {
+      if (!current) return;
       const sorted = [...items].sort((a, b) => (a.acq_date ?? '').localeCompare(b.acq_date ?? ''));
       setLayers(sorted);
       const clearS2 = sorted.filter((layer) => layer.kind === 's2_truecolor' && (layer.cloud_pct ?? 0) < 20);
       setLayerId(clearS2.at(-1)?.layer_id ?? sorted.at(-1)?.layer_id ?? '');
-    }).catch(() => setLayers([]));
+    }).catch(() => { if (current) setLayers([]); });
+    return () => { current = false; };
   }, [selectedAoi]);
 
   const districts = useMemo(() => {
@@ -69,26 +84,31 @@ export default function OperationsDashboard() {
     <div className="body">
       <aside className="side">
         <KpiStrip kpis={kpis} />
-        <div className="aoi-chips">
-          <button className={selectedAoi === null ? 'chip active' : 'chip'} onClick={() => setSelectedAoi(null)}>
-            {t('all_areas')}
-          </button>
-          {aois?.features.map(({ properties: area }) => (
-            <button key={area.aoi_id} className={selectedAoi === area.aoi_id ? 'chip active' : 'chip'}
-              title={`${area.state} · ${area.commodity}`} onClick={() => setSelectedAoi(area.aoi_id)}>
-              {aoiLabel(area.aoi_id)} <span className="chip-n">{area.alert_count}</span>
-            </button>
-          ))}
+        <div className="area-filter">
+          <label htmlFor="aoi-select">{t('all_areas')}</label>
+          <select id="aoi-select" value={selectedAoi ?? ''} onChange={(e) => setSelectedAoi(e.target.value || null)}>
+            <option value="">{t('all_areas')} · {aois?.features.length ?? 0}</option>
+            {aois?.features.map(({ properties: area }) => (
+              <option key={area.aoi_id} value={area.aoi_id}>
+                {aoiLabel(area.aoi_id)} · {area.alert_count} alerts
+              </option>
+            ))}
+          </select>
+          <span className="area-filter-hint">Filter map and alert queue by site</span>
         </div>
         <AlertList alerts={alerts?.features ?? []} districts={districts} filters={filters} onFilters={setFilters}
           selectedId={selectedAlert} onSelect={selectAlert} loading={loadingAlerts} />
       </aside>
       <main className="map-wrap">
-        <MapView aois={aois} permits={permits} alerts={alerts} imagery={imagery} basemap={basemap} toggles={toggles}
+        <MapView key={mapRevision} aois={aois} permits={permits} alerts={alerts} imagery={imagery} basemap={basemap} toggles={toggles}
           selectedAlertId={selectedAlert} selectedAoi={selectedAoi}
-          onSelectAlert={selectAlert} onSelectAoi={setSelectedAoi} />
+          onSelectAlert={selectAlert} onSelectAoi={setSelectedAoi} onMapError={setMapError} />
         <ImageryPanel aoi={selectedAoi} layers={layers} selected={layerId} onSelect={setLayerId}
           basemap={basemap} onBasemap={setBasemap} toggles={toggles} onToggles={setToggles} />
+        {mapError && <div className="map-status" role="alert">
+          <span><b>Basemap issue.</b> {mapError}</span>
+          <button type="button" onClick={() => { setMapError(null); setMapRevision((n) => n + 1); }}>Retry map</button>
+        </div>}
         {imagery?.bounds_approx && <div className="map-note">Image position approximate (AOI box)</div>}
         <div className="legend">
           <span><i style={{ background: '#f59e0b' }} />{t('status_review')}</span>

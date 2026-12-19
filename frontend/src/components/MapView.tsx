@@ -19,6 +19,7 @@ interface Props {
   selectedAoi: string | null;
   onSelectAlert: (id: string) => void;
   onSelectAoi: (id: string) => void;
+  onMapError: (message: string) => void;
 }
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -40,10 +41,12 @@ export function MapView(p: Props) {
   const handlers = useRef(p);
   handlers.current = p;
 
-  // Create the map once.
+  // Create the map once and track container-size changes caused by the split pane.
   useEffect(() => {
+    const mapContainer = container.current;
+    if (!mapContainer) return;
     const map = new maplibregl.Map({
-      container: container.current!,
+      container: mapContainer,
       bounds: INDIA,
       style: {
         version: 8,
@@ -64,6 +67,12 @@ export function MapView(p: Props) {
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
     mapRef.current = map;
+    const resizeObserver = new ResizeObserver(() => map.resize());
+    resizeObserver.observe(mapContainer);
+    requestAnimationFrame(() => map.resize());
+    map.on('error', () => {
+      handlers.current.onMapError('Map tiles or a map resource could not be loaded. Check the basemap provider and network; AOI and alert records remain available in the queue.');
+    });
 
     map.on('load', () => {
       map.addSource('aois', { type: 'geojson', data: EMPTY });
@@ -104,7 +113,7 @@ export function MapView(p: Props) {
       ready.current = true;
       pending.current.splice(0).forEach((fn) => fn(map));
     });
-    return () => { ready.current = false; map.remove(); mapRef.current = null; };
+    return () => { ready.current = false; resizeObserver.disconnect(); map.remove(); mapRef.current = null; };
   }, []);
 
   // Run fn now if the map is loaded, else once it is.

@@ -50,31 +50,34 @@ export function AlertList({ alerts, districts, filters, onFilters, selectedId, o
         {!loading && alerts.length === 0 && <li className="muted pad">{t('no_alerts')}</li>}
         {alerts.map(({ properties: a }) => {
           const sk = statusKey(a.status);
+          const selected = a.alert_id === selectedId;
           return (
-            <li key={a.alert_id} className={a.alert_id === selectedId ? 'alert selected' : 'alert'}
+            <li key={a.alert_id} className={selected ? 'alert selected' : 'alert'}>
+              <button className="alert-summary" type="button" aria-expanded={selected}
                 onClick={() => onSelect(a.alert_id)}>
-              <div className="alert-row">
-                <span className="dot" style={{ background: STATUS_COLOR[sk] }} />
-                <b>{a.alert_id}</b>
-                <span className="muted">{a.district} · {aoiLabel(a.aoi_id)}</span>
-                {a.simulated && <span className="tag sim">{t('simulated')}</span>}
-              </div>
-              <div className="alert-nums">
-                <span><small>{t('excess')}</small> {fmtInt(a.excess_volume_m3)} m³</span>
-                <span><small>{t('penalty')}</small> {fmtCrore(a.penalty_estimate_inr)}</span>
-              </div>
-              <div className="alert-flags">
-                <span className="status" style={{ color: STATUS_COLOR[sk] }}>{t(`status_${sk}` as const)}</span>
-                {a.night_detections > 0 && <span className="flag">🌙 {t('night')} {a.night_detections}</span>}
-                {a.monsoon_detections > 0 && <span className="flag">🌧 {t('monsoon')} {a.monsoon_detections}</span>}
-                {a.outside_permit_detections > 0 && <span className="flag">⚠ {t('outside')} {a.outside_permit_detections}</span>}
-              </div>
-              {a.alert_id === selectedId && (
+                <span className="alert-row">
+                  <span className="dot" style={{ background: STATUS_COLOR[sk] }} />
+                  <b>{a.alert_id}</b>
+                  <span className="muted">{a.district} · {aoiLabel(a.aoi_id)}</span>
+                  {a.simulated && <span className="tag sim">{t('simulated')}</span>}
+                </span>
+                <span className="alert-nums">
+                  <span><small>{t('excess')}</small> {fmtInt(a.excess_volume_m3)} m³</span>
+                  <span><small>{t('penalty')}</small> {fmtCrore(a.penalty_estimate_inr)}</span>
+                </span>
+                <span className="alert-flags">
+                  <span className="status" style={{ color: STATUS_COLOR[sk] }}>{t(`status_${sk}` as const)}</span>
+                  {a.night_detections > 0 && <span className="flag">🌙 {t('night')} {a.night_detections}</span>}
+                  {a.monsoon_detections > 0 && <span className="flag">🌧 {t('monsoon')} {a.monsoon_detections}</span>}
+                  {a.outside_permit_detections > 0 && <span className="flag">⚠ {t('outside')} {a.outside_permit_detections}</span>}
+                </span>
+              </button>
+              {selected && (
                 <div className="alert-detail">
                   <span>{t('measured')}: {fmtInt(a.measured_volume_m3)} ± {fmtInt(a.measured_unc_m3_1sigma)} m³</span>
                   <span>{t('declared')}: {fmtInt(a.declared_etp_volume_m3)} m³</span>
                   <span className="muted">{a.permit_id}</span>
-                  <button className="btn" disabled title="Case view is built on Day 2">{t('open_case')}</button>
+                  <button className="btn" disabled title="Case workflow is planned for a later phase">{t('open_case')}</button>
                 </div>
               )}
             </li>

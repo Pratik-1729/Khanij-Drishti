@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { TerrainMapView } from './TerrainMapView';
 import { downloadTerrainGlb } from './terrainExport';
 
@@ -90,10 +90,20 @@ function makeDemo(): TerrainAnalysis {
 }
 
 const DEMO = makeDemo();
+const DEMO_ENABLED = import.meta.env.VITE_TERRAIN_DEMO_ENABLED !== 'false';
 const modeLabels: Record<SurfaceMode, string> = { change: 'Change heatmap', after: 'After DEM', before: 'Before DEM' };
 
+function explainUploadError(status: number, detail?: string) {
+  const explanation = detail?.trim();
+  if (status === 413) return 'Upload too large. Each GeoTIFF must be under 100 MB.';
+  if (status === 415) return 'Unsupported file type. Choose a GeoTIFF DEM or DSM (.tif or .tiff).';
+  if (status === 422) return `The elevation data failed validation: ${explanation || 'check the CRS, grid alignment, elevation units, band count, and NoData mask.'}`;
+  if (explanation) return `Upload or processing failed: ${explanation}`;
+  return `Processing failed (HTTP ${status}). Check the file and try again.`;
+}
+
 export function TerrainWorkbench() {
-  const [analysis, setAnalysis] = useState<TerrainAnalysis>(DEMO);
+  const [analysis, setAnalysis] = useState<TerrainAnalysis | null>(DEMO_ENABLED ? DEMO : null);
   const [mode, setMode] = useState<SurfaceMode>('change');
   const [exaggeration, setExaggeration] = useState(1.4);
   const [baseLayer, setBaseLayer] = useState<'satellite' | 'streets'>('satellite');
@@ -106,12 +116,24 @@ export function TerrainWorkbench() {
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [threshold, setThreshold] = useState(0.1);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.');
+  const [message, setMessage] = useState(DEMO_ENABLED
+    ? 'Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.'
+    : 'Demo terrain is disabled. Choose a GeoTIFF to build a terrain mesh.');
   const [messageKind, setMessageKind] = useState<'info' | 'error'>('info');
-  const [isDemo, setIsDemo] = useState(true);
+  const [isDemo, setIsDemo] = useState(DEMO_ENABLED);
+  const requestVersion = useRef(0);
 
-  const changedHa = useMemo(() => analysis.metrics.changed_area_m2 / 10000, [analysis.metrics.changed_area_m2]);
+  const changedHa = useMemo(() => (analysis?.metrics.changed_area_m2 ?? 0) / 10000,
+    [analysis?.metrics.changed_area_m2]);
   const fileLabel = (file: File | null) => file?.name ?? 'Choose GeoTIFF…';
+  const markInputChanged = () => {
+    requestVersion.current += 1;
+    setBusy(false);
+    setAnalysis(null);
+    setIsDemo(false);
+    setMessage('Input changed. Run the selected terrain task to create a fresh result.');
+    setMessageKind('info');
+  };
 
   const runAnalysis = async () => {
     if (analysisMode === 'single' && !singleFile) {
@@ -124,6 +146,7 @@ export function TerrainWorkbench() {
       setMessageKind('error');
       return;
     }
+    const request = ++requestVersion.current;
     const form = new FormData();
     const endpoint = analysisMode === 'single' ? '/api/terrain/mesh' : '/api/terrain/analyze';
     if (analysisMode === 'single') {
@@ -139,7 +162,8 @@ export function TerrainWorkbench() {
     try {
       const response = await fetch(endpoint, { method: 'POST', body: form });
       const result = await response.json() as TerrainAnalysis | { detail?: string };
-      if (!response.ok) throw new Error('detail' in result && result.detail ? result.detail : `Processing failed (${response.status}).`);
+      if (request !== requestVersion.current) return;
+      if (!response.ok) throw new Error(explainUploadError(response.status, 'detail' in result ? result.detail : undefined));
       setAnalysis(result as TerrainAnalysis);
       setIsDemo(false);
       setMode(analysisMode === 'single' ? 'after' : 'change');
@@ -148,37 +172,47 @@ export function TerrainWorkbench() {
         : 'Terrain comparison complete. Review the difference layer and quality notes before sharing.');
       setMessageKind('info');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not process these DEM files.');
+      if (request !== requestVersion.current) return;
+      setMessage(error instanceof Error ? error.message : 'Could not process these DEM files. Check that they are valid GeoTIFF elevation files.');
       setMessageKind('error');
     } finally {
-      setBusy(false);
+      if (request === requestVersion.current) setBusy(false);
     }
   };
 
   const selectAnalysisMode = (next: 'pair' | 'single') => {
+    requestVersion.current += 1;
+    setBusy(false);
     setAnalysisMode(next);
     setMode(next === 'pair' ? 'change' : 'after');
-    if (!isDemo) {
-      setAnalysis(DEMO);
-      setIsDemo(true);
-      setMessage('Task changed. Showing the illustrative DEM until the selected input is processed.');
+    if (analysis && !isDemo) {
+      setAnalysis(DEMO_ENABLED ? DEMO : null);
+      setIsDemo(DEMO_ENABLED);
+      setMessage(DEMO_ENABLED
+        ? 'Task changed. Showing the illustrative DEM until the selected input is processed.'
+        : 'Task changed. Choose the required GeoTIFF input to build a mesh.');
       setMessageKind('info');
     }
   };
 
   const restoreDemo = () => {
-    setAnalysis(DEMO);
+    requestVersion.current += 1;
+    setBusy(false);
+    setAnalysis(DEMO_ENABLED ? DEMO : null);
     setAnalysisMode('pair');
     setSingleFile(null);
     setBeforeFile(null);
     setAfterFile(null);
     setMode('change');
-    setIsDemo(true);
-    setMessage('Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.');
+    setIsDemo(DEMO_ENABLED);
+    setMessage(DEMO_ENABLED
+      ? 'Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.'
+      : 'Demo terrain is disabled. Choose a GeoTIFF to build a terrain mesh.');
     setMessageKind('info');
   };
 
   const exportMesh = () => {
+    if (!analysis) return;
     try { downloadTerrainGlb(analysis, mode, exaggeration); }
     catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not export the terrain mesh.');
@@ -187,6 +221,7 @@ export function TerrainWorkbench() {
   };
 
   const exportAnalysis = () => {
+    if (!analysis) return;
     const blob = new Blob([JSON.stringify(analysis, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -200,15 +235,6 @@ export function TerrainWorkbench() {
     <>
     <a className="skip-link" href="#terrain-map-target">Skip to the terrain map</a>
     <main className="terrain-studio" id="terrain-main">
-      <aside className="terrain-rail">
-        <div className="rail-mark">⌖</div>
-        <button className="rail-item active" title="Terrain workspace"><span>◈</span><small>Terrain</small></button>
-        <button className="rail-item" title="Change analysis"><span>◌</span><small>Change</small></button>
-        <button className="rail-item" title="Measurement"><span>▤</span><small>Measure</small></button>
-        <div className="rail-spacer" />
-        <div className="rail-help">i</div>
-      </aside>
-
       <section className="terrain-main">
         <div className="terrain-heading">
           <div>
@@ -217,42 +243,47 @@ export function TerrainWorkbench() {
             <p>Compare pre- and post-survey elevation surfaces, inspect the change footprint, and review a preliminary cut/fill estimate.</p>
           </div>
           <div className="workspace-actions">
-            <span className={isDemo ? 'data-badge demo' : 'data-badge real'}>{isDemo ? 'DEMO TERRAIN' : 'UPLOADED DEM'}</span>
-            <button className="secondary-action" onClick={restoreDemo}>Reset demo</button>
+            {analysis && <span className={isDemo ? 'data-badge demo' : 'data-badge real'}>{isDemo ? 'DEMO TERRAIN' : 'UPLOADED DEM'}</span>}
+            {DEMO_ENABLED && <button className="secondary-action" onClick={restoreDemo}>Reset demo</button>}
           </div>
         </div>
 
         <section className="viewer-card">
           <div className="viewer-toolbar">
-            <div className="viewer-location"><span className="live-dot" />{isDemo ? 'Synthetic test surface · 1.8 × 1.4 km' : 'Imported survey · local coordinate frame'}</div>
-            <div className="view-switch" role="group" aria-label="Surface layer">
+            <div className="viewer-location">{analysis && <span className="live-dot" />}{!analysis ? 'No terrain loaded' : isDemo ? 'Synthetic test surface · 1.8 × 1.4 km' : 'Imported survey · local coordinate frame'}</div>
+            {analysis && <div className="view-switch" role="group" aria-label="Surface layer">
               {(analysisMode === 'single' && !isDemo ? ['after'] as SurfaceMode[] : ['change', 'after', 'before'] as SurfaceMode[]).map((layer) => (
                 <button key={layer} className={mode === layer ? 'selected' : ''} onClick={() => setMode(layer)}>{analysisMode === 'single' && !isDemo ? 'DEM surface' : modeLabels[layer]}</button>
               ))}
-            </div>
+            </div>}
           </div>
           <div className="scene-wrap map-scene-wrap">
-            <TerrainMapView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
+            {analysis ? <TerrainMapView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
               baseLayer={baseLayer} showDem={showDem} isDemo={isDemo}
               onBasemapChange={setBaseLayer} onShowDemChange={setShowDem} onOpacityChange={setOpacity}
-              onMapError={setMapError} />
+              onMapError={setMapError} /> : <div className="terrain-empty-state">
+                <strong>Upload a DEM/DSM to build a 3D mesh</strong>
+                <span>Choose one elevation surface or a before/after pair in the Survey inputs panel.</span>
+              </div>}
             {mapError && <div className="map-warning" role="status">{mapError}</div>}
           </div>
           <div className="viewer-footer">
-            {analysisMode === 'single' && !isDemo ? <div className="surface-legend-label">Elevation surface · metres</div> : <div className="color-legend"><span>Potential fill</span><i className="legend-gradient" /><span>Potential cut</span><small>Change depth · m</small></div>}
-            <label className="exaggeration-control">Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b>
-              <input type="range" min="0.6" max="2.5" step="0.1" value={exaggeration} onChange={(e) => setExaggeration(Number(e.target.value))} />
-            </label>
-            <div className="export-actions"><button className="export-action" onClick={exportMesh}>Export terrain GLB</button><button className="export-action" onClick={exportAnalysis}>Export analysis JSON</button></div>
+            {analysis && <>
+              {analysisMode === 'single' && !isDemo ? <div className="surface-legend-label">Elevation surface · metres</div> : <div className="color-legend"><span>Potential fill</span><i className="legend-gradient" /><span>Potential cut</span><small>Change depth · m</small></div>}
+              <label className="exaggeration-control">Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b>
+                <input type="range" min="0.6" max="2.5" step="0.1" value={exaggeration} onChange={(e) => setExaggeration(Number(e.target.value))} />
+              </label>
+              <div className="export-actions"><button className="export-action" onClick={exportMesh}>Export terrain GLB</button><button className="export-action" onClick={exportAnalysis}>Export analysis JSON</button></div>
+            </>}
           </div>
         </section>
 
-        <div className="terrain-metrics">
+        {analysis ? <div className="terrain-metrics">
           <article className="metric-card"><span>Potential removed volume</span><strong>{analysisMode === 'single' && !isDemo ? '—' : analysis.metrics.potential_removed_m3.toLocaleString('en-IN', { maximumFractionDigits: 0 })}{!(analysisMode === 'single' && !isDemo) && <small>m³</small>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Threshold-adjusted raster sum'}</em></article>
           <article className="metric-card"><span>Changed footprint</span><strong>{analysisMode === 'single' && !isDemo ? '—' : <>{changedHa.toFixed(2)}<small>ha</small></>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Pixels beyond selected threshold'}</em></article>
           <article className="metric-card"><span>Maximum cut depth</span><strong>{analysisMode === 'single' && !isDemo ? '—' : <>{analysis.metrics.max_cut_m.toFixed(2)}<small>m</small></>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Before minus after surface'}</em></article>
           <article className="metric-card"><span>Potential fill / deposition</span><strong>{analysisMode === 'single' && !isDemo ? '—' : analysis.metrics.potential_fill_m3.toLocaleString('en-IN', { maximumFractionDigits: 0 })}{!(analysisMode === 'single' && !isDemo) && <small>m³</small>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Shown separately from cut'}</em></article>
-        </div>
+        </div> : <div className="terrain-no-metrics">Analysis metrics will appear after valid DEM processing.</div>}
         <div className={`terrain-message ${messageKind}`} role="status">{busy && <span className="spinner" />}{message}</div>
       </section>
 
@@ -264,20 +295,21 @@ export function TerrainWorkbench() {
         </div>
         <div className="input-pair">
           {analysisMode === 'single' ? (
-            <label className="file-picker"><span className="file-step">DEM</span><span><b>Elevation surface</b><small>{fileLabel(singleFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => setSingleFile(e.target.files?.[0] ?? null)} /></label>
+            <label className="file-picker"><span className="file-step">DEM</span><span><b>Elevation surface</b><small>{fileLabel(singleFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setSingleFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
           ) : <>
-            <label className="file-picker"><span className="file-step">01</span><span><b>Before survey DEM</b><small>{fileLabel(beforeFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => setBeforeFile(e.target.files?.[0] ?? null)} /></label>
-            <label className="file-picker"><span className="file-step">02</span><span><b>After survey DEM</b><small>{fileLabel(afterFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => setAfterFile(e.target.files?.[0] ?? null)} /></label>
+            <label className="file-picker"><span className="file-step">01</span><span><b>Before survey DEM</b><small>{fileLabel(beforeFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setBeforeFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
+            <label className="file-picker"><span className="file-step">02</span><span><b>After survey DEM</b><small>{fileLabel(afterFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setAfterFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
           </>}
         </div>
         {analysisMode === 'pair' && <div className="threshold-block"><div className="field-head"><span>Minimum change threshold</span><b>{threshold.toFixed(2)} m</b></div>
-          <input type="range" min="0" max="1" step="0.05" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
+          <input type="range" min="0" max="1" step="0.05" value={threshold} onChange={(e) => { setThreshold(Number(e.target.value)); markInputChanged(); }} />
           <small>Changes at or below this value are excluded from the cut/fill estimate.</small>
         </div>}
         <button className="analyze-button" disabled={busy} onClick={runAnalysis}>{busy ? 'Processing DEM…' : analysisMode === 'single' ? 'Build terrain mesh' : 'Analyze terrain change'}<span>→</span></button>
         <div className="input-guidance"><b>Input requirements</b><ul><li>GeoTIFF DEM/DSM only</li><li>Projected metre CRS; elevation values in metres</li>{analysisMode === 'pair' && <li>Matching aligned grids and common vertical datum</li>}<li>Single-band elevations with valid NoData masks</li><li>Up to 100 MB per file and 4 million cells</li></ul><p>LAS/LAZ point-cloud upload and processing are intentionally not supported.</p></div>
-        <div className="quality-card"><div className="quality-head"><span className="quality-check">✓</span><b>Quality &amp; limitations</b></div><p>{analysis.quality_note}</p><p>Potential change is an investigation cue, not proof of extraction. Survey accuracy, vertical datum, water level, vegetation and natural sediment movement need independent review.</p></div>
-        <div className="source-card"><span>ACTIVE GRID</span><b>{analysis.grid.width} × {analysis.grid.height} preview</b><small>{analysis.crs}</small><small>{analysis.metrics.valid_cells.toLocaleString('en-IN')} valid elevation cells</small></div>
+        {analysis && <div className="quality-card"><div className="quality-head"><span className="quality-check">✓</span><b>Quality &amp; limitations</b></div><p>{analysis.quality_note}</p><p>Potential change is an investigation cue, not proof of extraction. Survey accuracy, vertical datum, water level, vegetation and natural sediment movement need independent review.</p></div>}
+        {analysis ? <div className="source-card"><span>ACTIVE GRID</span><b>{analysis.grid.width} × {analysis.grid.height} preview</b><small>{analysis.crs}</small><small>{analysis.metrics.valid_cells.toLocaleString('en-IN')} valid elevation cells</small></div>
+          : <div className="source-card"><span>ACTIVE GRID</span><b>No mesh loaded</b><small>Select a DEM/DSM GeoTIFF to begin.</small></div>}
       </aside>
     </main>
     </>
