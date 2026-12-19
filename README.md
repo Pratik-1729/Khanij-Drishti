@@ -24,15 +24,6 @@ docker compose up --build
 
 The API loads the data on first start. To reload everything (before a rehearsal, or after new AI outputs): `scripts\reset_demo.ps1`.
 
-If the API image build repeatedly times out downloading Python wheels, pre-download them into the ignored `api/wheelhouse/` folder from a Linux/Python 3.12 environment matching the Docker target:
-
-```bash
-python -m pip download --only-binary=:all: --timeout 300 --retries 10 \
-  --dest api/wheelhouse -r api/requirements.txt
-```
-
-The API Dockerfile uses a complete local wheelhouse offline; if it is empty or incomplete, it falls back to PyPI with retries and an extended timeout. Keep the downloaded wheels out of Git.
-
 From a WSL shell instead: mount the share once (`sudo mkdir -p /mnt/z && sudo mount -t drvfs Z: /mnt/z`), then `scripts/sync_data.sh` and `docker compose up --build`.
 
 **Why copy the data?** Docker Desktop cannot see mapped network drives, so the app reads a local copy in `.\data`. Only the records and PNG images are copied, not the 26 GB of GeoTIFFs.

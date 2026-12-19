@@ -7,8 +7,7 @@ __pycache__/
 node_modules/
 frontend/dist/
 
-# Local project data, generated analyses, and downloaded Python wheels
+# Local project data and generated terrain analyses
 /data/
-/api/wheelhouse/*.whl
 *.terrain.json
 *.change.json
