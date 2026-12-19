@@ -265,23 +265,28 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       try {
         meshRef.current = makeMesh(analysis, mode, exaggeration, opacity) ?? null;
         if (meshRef.current) viewer.scene.primitives.add(meshRef.current);
-        const points = analysis.grid.coordinates.flat().filter((point): point is [number, number] => !!point && Number.isFinite(point[0]) && Number.isFinite(point[1]));
-        if (points.length) {
-          const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
-          const west = Math.min(...xs), east = Math.max(...xs), south = Math.min(...ys), north = Math.max(...ys);
-          const distance = Math.max((east - west) * 111_000, (north - south) * 111_000) * 2.5;
-          viewer.camera.flyTo({
-            destination: Cesium.Cartesian3.fromDegrees((west + east) / 2, (south + north) / 2, distance),
-            orientation: { heading: Cesium.Math.toRadians(0), pitch: Cesium.Math.toRadians(-37), roll: 0 },
-            duration: 0.8,
-          });
-        }
         viewer.scene.requestRender();
       } catch (error) {
         onMapError(error instanceof Error ? `Could not render the elevation mesh: ${error.message}` : 'Could not render this elevation mesh.');
       }
     }
   }, [analysis, mode, exaggeration, opacity, showDem, onMapError]);
+
+  // Fit once when the underlying analysis changes; view-mode and opacity updates must not move the camera.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed() || !analysis) return;
+    const points = analysis.grid.coordinates.flat().filter((point): point is [number, number] => !!point && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+    if (!points.length) return;
+    const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
+    const west = Math.min(...xs), east = Math.max(...xs), south = Math.min(...ys), north = Math.max(...ys);
+    const distance = Math.max((east - west) * 111_000, (north - south) * 111_000) * 2.5;
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees((west + east) / 2, (south + north) / 2, distance),
+      orientation: { heading: Cesium.Math.toRadians(0), pitch: Cesium.Math.toRadians(-37), roll: 0 },
+      duration: 0.8,
+    });
+  }, [analysis]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
