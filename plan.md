@@ -81,7 +81,7 @@ Use these TIFFs to exercise ingest, reprojection, mesh creation, alignment check
 
 ### Existing product state
 
-The current branch has a React/FastAPI terrain prototype built around MapLibre and Three.js, strict projected-CRS validation, generated-GeoTIFF tests, and an operations dashboard. The target architecture in this plan replaces the terrain viewer with CesiumJS and adds MinIO/RabbitMQ. The operations sample database is populated; the latest user screenshot also shows a blank map canvas despite loaded counts. Basemap rendering and source availability are explicit release gates.
+The branch now has a React/FastAPI terrain prototype, strict projected-CRS validation, generated-GeoTIFF tests, and a CesiumJS operations/terrain viewer. Cesium renders uploaded DEM/DSM elevation grids as georeferenced mesh geometry. Street and satellite imagery remain context sources; global elevation is not substituted for the uploaded analysis surface. MinIO/RabbitMQ remain target architecture work. The operations sample database is populated; the user's latest report showed blank maps and 404s from the retired MapLibre demo terrain tiles, which have now been removed. Browser verification of both viewers and imagery-provider availability remains an explicit release gate.
 
 ### Phase 0 discovery snapshot (19 December 2026)
 
@@ -92,7 +92,7 @@ The current branch has a React/FastAPI terrain prototype built around MapLibre a
 | Data mount | API uses `/data` in-container; Compose maps `${DATA_DIR:-./data}` to `/data`. The user identifies a MEGA shared folder as the full required data pack. All six loader-required seed files and `penalty_assumptions.json` are staged under ignored `data/11_synthetic_records/`. CSV headers and record counts, plus GeoJSON feature counts, were validated against the loader contract. | Seed-file staging complete; full database load still requires the user's Docker/PostGIS runtime, unavailable in this sandbox. |
 | DEM inventory | 33 repository TIFFs (three named products in each of 11 AOIs); current direct API attempts failed on geographic CRS. Temporary projected test copies passed 33 single-surface and 22 adjacent-pair requests. | Confirmed test results; source files remain unchanged. |
 | RGB/SAR sources | SRS reports 183 Sentinel-1 and 132 Sentinel-2 images in the POC pack. The repository `04_dem/` folder contains terrain rasters, not those raw scenes; the user says the MEGA pack contains required data. | Source asserted by user; file-level inventory pending until staged in `/data`. |
-| Current basemap sources | Operations map uses OpenStreetMap streets and Esri World Imagery; current terrain prototype uses the public MapLibre demo DEM TileJSON. The requested Cesium terrain/imagery provider and production terms/credentials have not been selected. | Code sources identified; provider review pending. |
+| Current basemap sources | Both views now use CesiumJS with OpenStreetMap streets and Esri World Imagery; terrain uses an ellipsoid context plus the uploaded georeferenced mesh. The broken public MapLibre demo DEM TileJSON source has been removed. | Code configured; provider terms/availability and browser tile rendering still require verification. |
 | Test environment | User runs Docker Compose with a loaded sample data pack. This sandbox has no Docker daemon, so container-level build/visual browser checks cannot be certified here. | Known limitation. |
 
 Phase 0 has added deterministic raster fixtures and an explicit terrain-demo feature flag. Remaining discovery confirmations—especially host mount path, raw RGB/SAR file inventory and approved Cesium/imagery provider terms—are recorded as deployment/test prerequisites rather than guessed values.
@@ -256,7 +256,7 @@ MVP should target Sentinel-1 **GRD** scenes first; SLC/complex-data workflows ar
 - Flight-to-AOI should use saved AOI bounds/alert geometry. The initial camera must never frame empty space.
 - Use an appropriate local mesh origin and a verified vertical datum for placement. Do not use a basemap DEM as a hidden substitute for a missing survey DEM.
 - Implement a clear fallback if a terrain/imagery provider is unavailable: show provider error, retain relevant non-basemap content where possible, and offer 2D imagery/geometry fallback.
-- Test browser GPU limits and cleanup of Cesium primitives/models when switching cases. Remove the current custom Three.js shared-context overlay from the 3D case view as Cesium assumes ownership of that scene.
+- Test browser GPU limits and cleanup of Cesium primitives/models when switching cases. Three.js remains only in the isolated GLB export helper, not in the interactive map render path.
 
 ## 7. MinIO data contract and evidence lineage
 
@@ -329,12 +329,13 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 
 - The operations dashboard is now the default landing view; operations navigation precedes terrain. A compact five-step investigation strip is present and localised in English/Marathi.
 - Replaced AOI chips with a labelled AOI selector and guidance. Alert rows now use keyboard-operable buttons with `aria-expanded` state instead of click-only list items.
-- Added map-container resize handling and a visible basemap/resource-error banner with a map retry action. This is a useful recovery state, but browser/provider root-cause diagnosis and validation against the user's loaded API geometry remain pending.
+- The user reported blank maps in both tabs and supplied browser logs showing 404s from `demotiles.maplibre.org/terrain-tiles`. Removed the dead MapLibre DEM TileJSON dependency and the shared MapLibre/Three.js terrain renderer. Both operations and terrain views now use CesiumJS, avoiding the dual-renderer shared-WebGL path.
+- Terrain displays its Cesium imagery globe even before a DEM is loaded; valid uploaded DEM/DSM grids are triangulated into georeferenced colored Cesium mesh primitives. The demo terrain remains clearly labelled. Base imagery is context only, with OpenStreetMap street and Esri World Imagery options; no public DEM tile service is required.
+- The terrain layout now gives the map most of the workspace, puts survey controls in a compact left inspector on desktop, and uses a dense bottom summary row inspired by the supplied construction/earthwork UI. Both map containers observe size changes and show a visible provider/render error state.
 - Operations and imagery fetch effects ignore stale responses; alert results clear while a changed filter/AOI is loading. Terrain upload, mode, threshold and demo-reset changes invalidate in-flight requests so prior results cannot overwrite newer inputs. HTTP 413/415/422 and API validation failures now have explanatory copy.
-- Removed the terrain icon rail; added compact responsive workflow/map/alert styles and translated workflow labels. The 3D viewer remains the existing MapLibre/Three.js prototype; migrating it to the selected CesiumJS architecture is a later phase, not complete here.
-- Verification: frontend TypeScript/Vite production build passes; 9 API terrain tests pass; `git diff --check` passes; Vite responds HTTP 200. The build warns about large MapLibre and terrain chunks. No visual desktop/mobile/browser accessibility run was available, and Docker/API integration was not tested.
+- Verification so far: frontend TypeScript/Vite production build passes; Vite served transformed Cesium modules; `git diff --check` passes. The earlier 9 API terrain tests still cover the unchanged API code. No visual browser/WebGL/provider run was available, and Docker/API integration was not tested. Cesium's static runtime assets add roughly 15 MB to the production distribution.
 
-**Still required for Phase 1 exit:** test the map against the user's running sample API and inspect AOI/alert geometry in browser; verify provider failure/retry and mobile layout with real viewport/browser checks; complete actionable validation copy review and any remaining keyboard/screen-reader refinements. The reference's bottom timeline/summary panel is not yet implemented. Do not mark Phase 1 complete until these are verified.
+**Still required for Phase 1 exit:** check the user's running sample API and both viewers in a real browser; confirm external imagery tile requests work and inspect AOI/alert geometry, georeferenced mesh orientation, camera framing and GPU stability; verify mobile and keyboard/screen-reader behavior. The bottom summary is implemented, but no interactive timeline has been built. Do not mark Phase 1 complete until the browser checks pass.
 
 ### Phase 2 — Add MinIO and persisted asset/job records
 
@@ -360,7 +361,7 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 2. Align before/after inputs to one shared grid and compute valid overlap; return explicit quality report.
 3. Generate single and paired georeferenced meshes; add known cut/fill mesh fixtures and triangle-based integration.
 4. Persist originals and outputs in MinIO; write provenance and metrics to PostGIS/object manifest.
-5. Replace the MapLibre/Three.js terrain scene with the CesiumJS viewer and georeferenced mesh layer. Keep the Cesium terrain/imagery basemap and analysis mesh separate.
+5. Maintain the CesiumJS viewer and georeferenced mesh layer introduced during Phase 1; add configurable production terrain/imagery providers only after provider terms, credentials and availability are verified. Keep the Cesium globe/basemap and uploaded analysis mesh separate.
 6. Gate quantitative volume display on CRS/grid/NoData/vertical-reference quality. Keep unknown-datum global DSM comparisons visual/preliminary.
 
 **Exit:** all 33 repository TIFFs can be ingested and made into a mesh after auto-preparation; 22 adjacent-period pairs align and render; single DEMs never invent change; known synthetic volumes pass expected tolerances.

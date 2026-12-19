@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { TerrainMapView } from './TerrainMapView';
+import { CesiumTerrainView } from './CesiumTerrainView';
 import { downloadTerrainGlb } from './terrainExport';
 
 export type SurfaceMode = 'change' | 'after' | 'before';
@@ -71,7 +71,7 @@ function makeDemo(): TerrainAnalysis {
     before.push(bRow); after.push(aRow); removed.push(rRow); fill.push(fRow); change.push(cRow);
   }
   const elevations = after.flat();
-  // Illustrative only: place the synthetic test grid near Bhandara so the MapLibre scene has geographic context.
+  // Illustrative only: place the synthetic test grid near Bhandara for geographic context in the Cesium scene.
   const west = 79.62, east = 79.638, south = 21.1, north = 21.112;
   const coordinates: [number, number][][] = Array.from({ length: size }, (_, row) =>
     Array.from({ length: size }, (_, col) => [
@@ -258,13 +258,14 @@ export function TerrainWorkbench() {
             </div>}
           </div>
           <div className="scene-wrap map-scene-wrap">
-            {analysis ? <TerrainMapView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
+            <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
               baseLayer={baseLayer} showDem={showDem} isDemo={isDemo}
               onBasemapChange={setBaseLayer} onShowDemChange={setShowDem} onOpacityChange={setOpacity}
-              onMapError={setMapError} /> : <div className="terrain-empty-state">
-                <strong>Upload a DEM/DSM to build a 3D mesh</strong>
-                <span>Choose one elevation surface or a before/after pair in the Survey inputs panel.</span>
-              </div>}
+              onMapError={setMapError} />
+            {!analysis && <div className="terrain-empty-state empty-overlay">
+              <strong>Upload a DEM/DSM to build a 3D mesh</strong>
+              <span>The Cesium basemap stays available while you choose one elevation surface or a before/after pair.</span>
+            </div>}
             {mapError && <div className="map-warning" role="status">{mapError}</div>}
           </div>
           <div className="viewer-footer">
@@ -278,7 +279,7 @@ export function TerrainWorkbench() {
           </div>
         </section>
 
-        {analysis ? <div className="terrain-metrics">
+        {analysis ? <div className="terrain-metrics terrain-bottom-summary" aria-label="Terrain summary">
           <article className="metric-card"><span>Potential removed volume</span><strong>{analysisMode === 'single' && !isDemo ? '—' : analysis.metrics.potential_removed_m3.toLocaleString('en-IN', { maximumFractionDigits: 0 })}{!(analysisMode === 'single' && !isDemo) && <small>m³</small>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Threshold-adjusted raster sum'}</em></article>
           <article className="metric-card"><span>Changed footprint</span><strong>{analysisMode === 'single' && !isDemo ? '—' : <>{changedHa.toFixed(2)}<small>ha</small></>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Pixels beyond selected threshold'}</em></article>
           <article className="metric-card"><span>Maximum cut depth</span><strong>{analysisMode === 'single' && !isDemo ? '—' : <>{analysis.metrics.max_cut_m.toFixed(2)}<small>m</small></>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Requires a before/after pair' : 'Before minus after surface'}</em></article>

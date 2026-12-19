@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import cesium from 'vite-plugin-cesium';
 
 // `npm run dev` proxies /api to the FastAPI container on localhost:8000.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), cesium()],
   server: {
     host: '0.0.0.0',
     allowedHosts: true,
