@@ -6,12 +6,14 @@ import json
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from .config import DATA_DIR, SYNTH_DIR
 from .db import feature_collection, one, pool, rows
+from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 
 
 @asynccontextmanager
@@ -47,6 +49,46 @@ def _where(filters: dict):
             parts.append(f"{col} = %s")
             params.append(val)
     return (" AND ".join(parts) or "TRUE"), params
+
+
+@app.post("/terrain/mesh", summary="Convert one DEM GeoTIFF into a Three.js-ready terrain grid")
+async def terrain_mesh(dem: UploadFile = File(..., description="Single elevation GeoTIFF")):
+    """Create a downsampled surface grid from one DEM; no change or volume is inferred."""
+    max_bytes = 100 * 1024 * 1024
+    dem_bytes = await dem.read(max_bytes + 1)
+    if len(dem_bytes) > max_bytes:
+        raise HTTPException(413, "DEM upload must be 100 MB or smaller.")
+    if dem.filename and not dem.filename.lower().endswith((".tif", ".tiff")):
+        raise HTTPException(415, "Upload a GeoTIFF DEM (.tif or .tiff). Point-cloud files are not supported.")
+    try:
+        return await run_in_threadpool(build_dem_surface, dem_bytes)
+    except TerrainInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/terrain/analyze", summary="Compare two aligned DEM GeoTIFFs for Three.js terrain review")
+async def terrain_analyze(
+    before: UploadFile = File(..., description="Before-survey elevation GeoTIFF"),
+    after: UploadFile = File(..., description="After-survey elevation GeoTIFF"),
+    min_change_m: float = Form(0.1, ge=0, le=10),
+):
+    """Return a compact mesh grid and preliminary cut/fill metrics.
+
+    This endpoint accepts DEM/DSM GeoTIFFs only. LAS/LAZ point clouds are not
+    accepted or processed by this application.
+    """
+    max_bytes = 100 * 1024 * 1024
+    before_bytes = await before.read(max_bytes + 1)
+    after_bytes = await after.read(max_bytes + 1)
+    if len(before_bytes) > max_bytes or len(after_bytes) > max_bytes:
+        raise HTTPException(413, "Each DEM upload must be 100 MB or smaller.")
+    for upload in (before, after):
+        if upload.filename and not upload.filename.lower().endswith((".tif", ".tiff")):
+            raise HTTPException(415, "Upload GeoTIFF DEM files (.tif or .tiff). Point-cloud files are not supported.")
+    try:
+        return await run_in_threadpool(analyze_dem_pair, before_bytes, after_bytes, min_change_m)
+    except TerrainInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/health")

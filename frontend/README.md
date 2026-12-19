@@ -21,7 +21,9 @@ npm run dev                     # http://localhost:5173  (/api is proxied to :80
 |---|---|
 | `src/api.ts` | typed API client (endpoints in `../DATA_CONTRACT.md` section 6) |
 | `src/App.tsx` | page layout and state: filters, selected area / alert, imagery |
-| `src/components/MapView.tsx` | MapLibre map: AOI boxes, permits, alerts, Sentinel image overlay |
+| `src/components/MapView.tsx` | Operations MapLibre map: AOIs, permits, alerts, Sentinel image overlay |
+| `src/components/TerrainMapView.tsx` | Terrain MapLibre 3D basemap with a shared-context Three.js DEM/change custom layer |
+| `src/components/TerrainWorkbench.tsx` | DEM upload, analysis controls, heatmap modes, metrics and export actions |
 | `src/components/AlertList.tsx` | alert queue with filters and Simulated tags |
 | `src/components/ImageryPanel.tsx` | base map, layer toggles, imagery date picker (shows cloud %) |
 | `src/components/KpiStrip.tsx` | dashboard KPI tiles |

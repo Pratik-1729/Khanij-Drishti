@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Frontend build/dependencies
+node_modules/
+frontend/dist/
+
+# Local project data and generated terrain analyses
+/data/
+*.terrain.json
+*.change.json

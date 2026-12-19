@@ -1,8 +1,11 @@
 import { useI18n, type Lang } from '../i18n';
 
 export type Role = 'officer' | 'collector' | 'squad';
+export type AppView = 'terrain' | 'operations';
 
-export function TopBar({ role, onRole }: { role: Role; onRole: (r: Role) => void }) {
+export function TopBar({ role, onRole, view, onView }: {
+  role: Role; onRole: (r: Role) => void; view: AppView; onView: (v: AppView) => void;
+}) {
   const { t, lang, setLang } = useI18n();
   return (
     <header className="topbar">
@@ -13,6 +16,13 @@ export function TopBar({ role, onRole }: { role: Role; onRole: (r: Role) => void
           <div className="brand-sub">{t('app_subtitle')}</div>
         </div>
       </div>
+      <nav className="topbar-nav" aria-label="Main navigation">
+        {(['terrain', 'operations'] as AppView[]).map((v) => (
+          <button key={v} className={view === v ? 'active' : ''} onClick={() => onView(v)}>
+            {t(v === 'terrain' ? 'nav_terrain' : 'nav_operations')}
+          </button>
+        ))}
+      </nav>
       <div className="topbar-right">
         <label className="field-inline">
           {t('role')}

@@ -1,6 +1,8 @@
 {
   "app_title": "KhanijDrishti",
   "app_subtitle": "Mining & Sand Enforcement",
+  "nav_terrain": "Terrain studio",
+  "nav_operations": "Operations",
   "role": "Role",
   "role_officer": "Mining Officer",
   "role_collector": "District Collector",

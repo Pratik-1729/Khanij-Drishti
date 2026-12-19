@@ -1,6 +1,8 @@
 {
   "app_title": "खनिजदृष्टी",
   "app_subtitle": "खाण व वाळू अंमलबजावणी",
+  "nav_terrain": "भूभाग प्रयोगशाळा",
+  "nav_operations": "कार्यवाही",
   "role": "भूमिका",
   "role_officer": "खाण अधिकारी",
   "role_collector": "जिल्हाधिकारी",
