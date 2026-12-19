@@ -311,7 +311,12 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
 
   return <div className="terrain-map-wrap" id="terrain-map-target">
     <div className="cesium-terrain-map" ref={host} aria-label="Interactive Cesium 3D elevation comparison scene. Use mouse or touch to pan, zoom, and rotate." role="region" tabIndex={0} />
-    <div className="map-control-stack" aria-label="Map display controls">
+    <div className="map-control-stack" aria-label="Map display controls"
+      onPointerDown={(event) => event.stopPropagation()} onPointerMove={(event) => event.stopPropagation()}
+      onPointerUp={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}
+      onMouseMove={(event) => event.stopPropagation()} onMouseUp={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()} onTouchMove={(event) => event.stopPropagation()}
+      onTouchEnd={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
       <div className="map-control-label">Basemap</div>
       <div className="base-switch">
         <button className={baseLayer === 'satellite' ? 'active' : ''} onClick={() => onBasemapChange('satellite')}>Satellite</button>

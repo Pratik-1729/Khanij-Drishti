@@ -402,3 +402,9 @@ button { min-height:36px; }
 .cesium-viewer-cesiumWidgetContainer { position:absolute; inset:0; }
 .cesium-viewer canvas { display:block; }
 .terrain-map-wrap { background:#dce5e3; }
+.map-control-stack { touch-action:pan-y; }
+@media(min-width:901px) {
+  .terrain-main { overflow-y:auto; }
+  .viewer-card { flex:0 0 auto; min-height:0; }
+  .scene-wrap { flex:0 0 auto; height:clamp(420px,74vh,900px); min-height:0; }
+}
