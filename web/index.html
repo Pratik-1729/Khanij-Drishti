@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KhanijDrishti · skeleton</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif; display: flex; height: 100vh; }
+  #side { width: 340px; overflow: auto; padding: 12px; border-right: 1px solid #ddd; box-sizing: border-box; }
+  #map { flex: 1; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .muted { color: #666; font-size: 12px; }
+  .tag { background: #fde68a; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+  .alert { padding: 6px 0; border-bottom: 1px solid #eee; cursor: pointer; }
+  .alert:hover { background: #f5f5f5; }
+</style>
+</head>
+<body>
+<div id="side">
+  <h1>KhanijDrishti</h1>
+  <div class="muted">Skeleton page for checking the API · Jensen-vdia Energies</div>
+  <p id="status" class="muted">Connecting to API…</p>
+  <p><span class="tag">Simulated</span> permits, e-TPs and alerts are synthetic.</p>
+  <div id="alerts"></div>
+</div>
+<div id="map"></div>
+<script>
+// Placeholder only. The Developer replaces this with the React + MapLibre app.
+const API = '/api';
+const map = new maplibregl.Map({
+  container: 'map',
+  style: { version: 8, sources: { osm: { type: 'raster', tileSize: 256,
+    tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], attribution: '© OpenStreetMap' } },
+    layers: [{ id: 'osm', type: 'raster', source: 'osm' }] },
+  center: [80, 22], zoom: 4.2
+});
+const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
+
+map.on('load', async () => {
+  const [health, aois, alerts] = await Promise.all(
+    ['/health', '/aois', '/alerts'].map(p => fetch(API + p).then(r => r.json())));
+  document.getElementById('status').textContent =
+    `API ok · ${health.alerts} alerts · ${health.permits} permits · ${health.layers} image layers`;
+  map.addSource('aois', { type: 'geojson', data: aois });
+  map.addLayer({ id: 'aois', type: 'line', source: 'aois', paint: { 'line-color': '#2563eb', 'line-width': 2 } });
+  map.addSource('alerts', { type: 'geojson', data: alerts });
+  map.addLayer({ id: 'alerts', type: 'circle', source: 'alerts',
+    paint: { 'circle-radius': 6, 'circle-color': '#dc2626', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 } });
+  const list = document.getElementById('alerts');
+  for (const f of alerts.features) {
+    const p = f.properties, row = document.createElement('div');
+    row.className = 'alert';
+    row.append(el('b', p.alert_id + ' · ' + p.district), document.createElement('br'),
+      el('span', `${Math.round(p.excess_volume_m3).toLocaleString('en-IN')} m³ excess · ₹${(p.penalty_estimate_inr / 1e7).toFixed(2)} cr · ${p.status}`));
+    row.addEventListener('click', () => map.flyTo({ center: f.geometry.coordinates, zoom: 13 }));
+    list.append(row);
+  }
+});
+</script>
+</body>
+</html>

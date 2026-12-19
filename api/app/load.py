@@ -1,0 +1,273 @@
+"""Load the data pack into PostGIS. Safe to re-run: it drops and recreates every table.
+
+    python -m app.load             # reload everything (scripts/reset_demo does this)
+    python -m app.load --if-empty  # load only on first start (the api container does this)
+
+Sources, in order:
+  1. 11_synthetic_records/   SYNTHETIC permits, e-TPs, alerts, detections, MSS triggers
+  2. 14_app_data/            real AI outputs (see DATA_CONTRACT.md). An AI alert with the same
+                             alert_id replaces the synthetic one; new ids are added.
+  3. image layers            Sentinel quicklooks, derived figures, 14_app_data rasters
+"""
+import csv
+import io
+import json
+import re
+import sys
+from pathlib import Path
+
+import psycopg
+
+from .aois import AOIS, bbox
+from .config import APP_DATA_DIR, DATA_DIR, DATABASE_URL, SYNTH_DIR
+
+DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+CC_RE = re.compile(r"(\d{4}-\d{2}-\d{2})_cc(\d+)")
+
+
+def cloud_by_date(scene_dir: Path) -> dict:
+    """Sentinel-2 cloud cover per date, from tif names like S2_2024-07-16_cc83.tif.
+    The tifs are not copied by sync_data, so it also writes their names to scenes.txt."""
+    names = [p.name for p in scene_dir.glob("*.tif")] if scene_dir.is_dir() else []
+    listing = scene_dir / "scenes.txt"
+    if listing.exists():
+        names += listing.read_text(encoding="utf-8-sig").split()
+    return {m.group(1): float(m.group(2)) for n in names if (m := CC_RE.search(n))}
+
+
+def none_if_blank(v):
+    return None if v in ("", None, "None", "nan", "NaN") else v
+
+
+def as_bool(v):
+    v = none_if_blank(v)
+    if v is None:
+        return None
+    return str(v).strip().lower() in ("true", "1", "yes")
+
+
+def read_geojson(path: Path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["features"]
+
+
+def load_aois(cur):
+    for aoi_id, a in AOIS.items():
+        x0, y0, x1, y1 = bbox(aoi_id)
+        cur.execute(
+            "INSERT INTO aois VALUES (%s,%s,%s,%s, ST_MakeEnvelope(%s,%s,%s,%s,4326))",
+            (aoi_id, a["state"], a["district"], a["commodity"], x0, y0, x1, y1),
+        )
+    return len(AOIS)
+
+
+def load_permits(cur):
+    feats = read_geojson(SYNTH_DIR / "permits_leases_mahakhanij_style.geojson")
+    for f in feats:
+        p = f["properties"]
+        cur.execute(
+            """INSERT INTO permits (permit_id, aoi_id, state, district, mineral, permit_type, lessee,
+                 permitted_qty_brass, permitted_annual_mt, valid_from, valid_to, drone_survey_baseline,
+                 simulated, geom)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,
+                 ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(%s),4326)))""",
+            (p["permit_id"], p.get("aoi"), p.get("state"), p.get("district"), p.get("mineral"),
+             p.get("type"), p.get("lessee"), none_if_blank(p.get("permitted_qty_brass")),
+             none_if_blank(p.get("permitted_annual_Mt")), none_if_blank(p.get("valid_from")),
+             none_if_blank(p.get("valid_to")), none_if_blank(p.get("drone_survey_baseline")),
+             json.dumps(f["geometry"])),
+        )
+    return len(feats)
+
+
+ALERT_COLS = ["alert_id", "permit_id", "aoi", "district", "state", "mineral", "measured_volume_m3",
+              "measured_unc_m3_1sigma", "declared_etp_volume_m3", "excess_volume_m3", "excess_brass",
+              "penalty_estimate_inr", "night_detections", "monsoon_detections",
+              "outside_permit_detections", "activity_detected", "notice_issued", "status"]
+
+
+def upsert_alerts(cur, feats, source, simulated):
+    for f in feats:
+        p = f["properties"]
+        vals = [none_if_blank(p.get(c)) for c in ALERT_COLS]
+        cur.execute(
+            f"""INSERT INTO alerts ({", ".join("aoi_id" if c == "aoi" else c for c in ALERT_COLS)},
+                   source, simulated, geom)
+                VALUES ({", ".join(["%s"] * len(ALERT_COLS))}, %s, %s,
+                   ST_SetSRID(ST_GeomFromGeoJSON(%s),4326))
+                ON CONFLICT (alert_id) DO UPDATE SET
+                   {", ".join(f"{'aoi_id' if c == 'aoi' else c}=EXCLUDED.{'aoi_id' if c == 'aoi' else c}" for c in ALERT_COLS[1:])},
+                   source=EXCLUDED.source, simulated=EXCLUDED.simulated, geom=EXCLUDED.geom""",
+            (*vals, source, simulated, json.dumps(f["geometry"])),
+        )
+    return len(feats)
+
+
+DET_COLS = ["permit_id", "aoi", "cls", "confidence", "sensor", "acq_time", "night", "monsoon", "inside_permit"]
+
+
+def insert_detections(cur, feats, source, simulated):
+    for f in feats:
+        p = f["properties"]
+        cur.execute(
+            """INSERT INTO detections (permit_id, aoi_id, cls, confidence, sensor, acq_time, night,
+                 monsoon, inside_permit, source, simulated, geom)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, ST_SetSRID(ST_GeomFromGeoJSON(%s),4326))""",
+            (none_if_blank(p.get("permit_id")), p.get("aoi"), p.get("cls"),
+             none_if_blank(p.get("confidence")), p.get("sensor"), none_if_blank(p.get("acq_time")),
+             as_bool(p.get("night")), as_bool(p.get("monsoon")), as_bool(p.get("inside_permit")),
+             source, simulated, json.dumps(f["geometry"])),
+        )
+    return len(feats)
+
+
+def copy_csv(cur, table, path: Path, cols, transform):
+    """Stream a CSV into a table with COPY (fast for the 45k e-TP rows)."""
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    with cur.copy(f"COPY {table} ({', '.join(cols)}) FROM STDIN") as cp:
+        for r in rows:
+            cp.write_row(transform(r))
+    return len(rows)
+
+
+def load_etp(cur):
+    cols = ["etp_no", "permit_id", "district", "vehicle_reg", "vehicle_type", "qty_brass", "issue_ts",
+            "destination", "gps_trace_available", "cumulative_brass", "flag_night", "flag_over_permit",
+            "flag_rapid_repeat"]
+    bools = {"gps_trace_available", "flag_night", "flag_over_permit", "flag_rapid_repeat"}
+    return copy_csv(cur, "etp", SYNTH_DIR / "etp_transit_passes.csv", cols,
+                    lambda r: [as_bool(r[c]) if c in bools else none_if_blank(r[c]) for c in cols])
+
+
+def load_triggers(cur):
+    path = SYNTH_DIR / "mss_triggers_national_synthetic.csv"
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        cur.execute(
+            """INSERT INTO mss_triggers VALUES (%s,%s,%s,%s,%s,%s,%s, ST_SetSRID(ST_MakePoint(%s,%s),4326))""",
+            (r["trigger_id"], r["state"], none_if_blank(r["generated"]), none_if_blank(r["volume_estimate_m3"]),
+             as_bool(r["inspected"]), none_if_blank(r["outcome"]), none_if_blank(r["days_to_inspection"]),
+             float(r["lon"]), float(r["lat"])),
+        )
+    return len(rows)
+
+
+def load_block_monthly(cur):
+    cols = ["district", "permit_id", "month", "trips", "brass", "night_trips", "rapid_repeats"]
+    return copy_csv(cur, "block_monthly", SYNTH_DIR / "blockwise_monthly_extraction_vs_permit.csv", cols,
+                    lambda r: [none_if_blank(r[c]) for c in cols])
+
+
+def rel(p: Path) -> str:
+    return p.relative_to(DATA_DIR).as_posix()
+
+
+def scan_layers(cur):
+    """Register every PNG the app can show. See DATA_CONTRACT.md section 4."""
+    n = 0
+
+    def add(layer_id, aoi_id, kind, path, overlay, bounds, approx, title, simulated=False, clouds=None):
+        nonlocal n
+        m = DATE_RE.search(path.name)
+        date = m.group(1) if m else None
+        cur.execute(
+            """INSERT INTO layers (layer_id, aoi_id, kind, acq_date, cloud_pct, title, path, overlay, bounds,
+                                   bounds_approx, simulated)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (layer_id) DO NOTHING""",
+            (layer_id, aoi_id, kind, date, (clouds or {}).get(date), title, rel(path), overlay, bounds, approx,
+             simulated),
+        )
+        n += 1
+
+    for aoi_id in AOIS:
+        # Sentinel-2 / Sentinel-1 quicklooks: bare rasters covering the AOI box -> map overlays.
+        # Bounds are the AOI box; the source tifs are UTM, so edges can be off by a few pixels.
+        for sensor, folder in (("s2", "05_sentinel2"), ("s1", "06_sentinel1_sar")):
+            ql = DATA_DIR / folder / aoi_id / "quicklooks"
+            clouds = cloud_by_date(DATA_DIR / folder / aoi_id) if sensor == "s2" else None
+            for png in sorted(ql.glob("*.png")) if ql.is_dir() else []:
+                style = png.stem.split("_", 2)[-1] if png.stem.count("_") >= 2 else "quicklook"
+                add(f"{aoi_id}:{sensor}:{png.stem}", aoi_id, f"{sensor}_{style}", png, True, bbox(aoi_id), True,
+                    f"{sensor.upper()} {style.replace('_', ' ')}", clouds=clouds)
+        # Derived products: matplotlib figures (title, colour bar) -> side panels, not the map.
+        der = DATA_DIR / "09_derived_products" / aoi_id
+        for png in sorted(der.rglob("*.png")) if der.is_dir() else []:
+            add(f"{aoi_id}:fig:{png.stem}", aoi_id, f"figure_{png.parent.name}", png, False, None, False,
+                png.stem.replace(aoi_id + "_", "").replace("_", " "))
+
+    synth = DATA_DIR / "09_derived_products" / "SYNTHETIC_vhr_dsm_sandpit_demo"
+    for png in sorted(synth.glob("*.png")) if synth.is_dir() else []:
+        add(f"MH_Wainganga_Bhandara_sand:fig:{png.stem}", "MH_Wainganga_Bhandara_sand", "figure_synthetic_vhr",
+            png, False, None, False, "SIMULATED 0.5 m stereo pit: " + png.stem, simulated=True)
+
+    # AI rasters from 14_app_data/rasters/<aoi>/<name>.png + <name>.bounds.json
+    rdir = APP_DATA_DIR / "rasters"
+    for png in sorted(rdir.rglob("*.png")) if rdir.is_dir() else []:
+        meta_path = png.with_suffix(".bounds.json")
+        if not meta_path.exists():
+            print(f"  skip {rel(png)}: no {meta_path.name}", file=sys.stderr)
+            continue
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        aoi_id = meta.get("aoi") or png.parent.name
+        add(f"{aoi_id}:ai:{png.stem}", aoi_id, meta.get("kind", "ai"), png, True, meta["bounds"], False,
+            meta.get("title", png.stem), bool(meta.get("simulated", False)))
+    return n
+
+
+def load_app_data(cur):
+    """Real AI outputs override / extend the synthetic records."""
+    counts = {}
+    for sub, fn in (("alerts", upsert_alerts), ("detections", insert_detections)):
+        d = APP_DATA_DIR / sub
+        total = 0
+        for gj in sorted(d.glob("*.geojson")) if d.is_dir() else []:
+            feats = read_geojson(gj)
+            if sub == "detections":
+                # AI detections for an AOI replace the synthetic ones for that AOI.
+                for aoi in {f["properties"].get("aoi") for f in feats}:
+                    cur.execute("DELETE FROM detections WHERE aoi_id=%s AND source='synthetic'", (aoi,))
+            total += fn(cur, feats, "ai", False)
+        counts[f"ai_{sub}"] = total
+    return counts
+
+
+def already_loaded() -> bool:
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.alerts') IS NOT NULL")
+        if not cur.fetchone()[0]:
+            return False
+        cur.execute("SELECT count(*) FROM alerts")
+        return cur.fetchone()[0] > 0
+
+
+def main():
+    if "--if-empty" in sys.argv and already_loaded():
+        print("Database already loaded; skipping (run scripts/reset_demo to reload).")
+        return
+    if not SYNTH_DIR.is_dir():
+        sys.exit(f"Data not found at {SYNTH_DIR}. Run scripts/sync_data.ps1 first (see README).")
+    schema = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute(schema)
+        counts = {
+            "aois": load_aois(cur),
+            "permits": load_permits(cur),
+            "alerts": upsert_alerts(cur, read_geojson(SYNTH_DIR / "alerts_verified.geojson"), "synthetic", True),
+            "detections": insert_detections(cur, read_geojson(SYNTH_DIR / "object_detections_sar_pan.geojson"),
+                                            "synthetic", True),
+            "etp": load_etp(cur),
+            "mss_triggers": load_triggers(cur),
+            "block_monthly": load_block_monthly(cur),
+        }
+        counts.update(load_app_data(cur))
+        counts["layers"] = scan_layers(cur)
+        conn.commit()
+    for k, v in counts.items():
+        print(f"  {k:<14} {v:>7,}")
+    print("Load complete.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,42 @@
+# KhanijDrishti hackathon POC (Jensen-vdia Energies)
+# Start everything:   docker compose up --build
+#   Web   http://localhost:8080
+#   API   http://localhost:8000/docs
+#   DB    localhost:5432  (khanij / khanij)
+name: khanijdrishti
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: khanij
+      POSTGRES_USER: khanij
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-khanij}
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U khanij -d khanij"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://khanij:${POSTGRES_PASSWORD:-khanij}@db:5432/khanij
+      DATA_DIR: /data
+    volumes:
+      - ${DATA_DIR:-./data}:/data:ro   # filled by scripts/sync_data.ps1 (or .sh)
+      - ./api/app:/srv/app             # live code reload while developing
+    command: sh -c "python -m app.load --if-empty && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    ports: ["8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  web:
+    build: ./frontend          # React + MapLibre app, served by nginx; /api is proxied to the api service
+    ports: ["8080:80"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

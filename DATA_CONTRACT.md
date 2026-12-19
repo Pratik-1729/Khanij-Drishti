@@ -1,0 +1,115 @@
+# KhanijDrishti data contract (v1.0, CP0)
+
+**Author:** Jensen-vdia Energies · **Owner:** Senior Developer · **Agreed:** Day 1, 11:00
+
+This is the one agreement that lets the three of us work in parallel. The AI Engineer writes files, the backend loads them, and the web app reads only the API. If you need to change a field, tell the Senior Developer first.
+
+## 1. Where files go
+
+The AI Engineer writes every output into `14_app_data/` on the share (`Z:\Data for hackathon\14_app_data`):
+
+```
+14_app_data/
+  alerts/       <anything>.geojson     alert points (section 2)
+  detections/   <anything>.geojson     machine / boat points (section 3)
+  rasters/<aoi_id>/<name>.png          map overlay image (section 4)
+  rasters/<aoi_id>/<name>.bounds.json  where that PNG sits on the map
+  rasters/<aoi_id>/<name>.tif          optional COG source (not served)
+  metrics/      <model>.csv            accuracy figures (section 5)
+```
+
+Then run `scripts/sync_data` and `scripts/reset_demo`. AI files **override** the synthetic ones:
+- an AI alert with the same `alert_id` replaces the synthetic alert; new ids are added;
+- AI detections for an AOI replace the synthetic detections for that AOI.
+
+All coordinates are **EPSG:4326** (lon, lat). Dates are `YYYY-MM-DD`, times `YYYY-MM-DDTHH:MM` in IST.
+
+## 2. Alerts (GeoJSON, Point)
+
+Same fields as `11_synthetic_records/alerts_verified.geojson`.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `alert_id` | text | yes | `ALRT-0001` style, unique |
+| `permit_id` | text | yes* | nearest / overlapping permit (`null` if none) |
+| `aoi` | text | yes | one of the 11 AOI ids |
+| `district`, `state` | text | yes | |
+| `mineral` | text | yes | `sand`, `coal`, `iron ore` … |
+| `measured_volume_m3` | number | yes | volume removed (M5) |
+| `measured_unc_m3_1sigma` | number | yes | 1-sigma uncertainty |
+| `declared_etp_volume_m3` | number | yes | sum of e-TP volume for the permit and period |
+| `excess_volume_m3` | number | yes | measured minus declared (never negative) |
+| `excess_brass` | number | no | excess in brass (1 brass = 2.83 m³) |
+| `penalty_estimate_inr` | number | no | filled by the rules engine if missing |
+| `night_detections` | int | yes | detections 18:00–06:00 |
+| `monsoon_detections` | int | yes | detections 10 Jun–30 Sep |
+| `outside_permit_detections` | int | yes | detections outside the permit polygon |
+| `activity_detected` | date | yes | first date activity seen |
+| `notice_issued` | date | no | set by the app |
+| `status` | text | yes | `under review` · `verified - field inspection pending` · `verified - notice issued` |
+
+## 3. Detections (GeoJSON, Point)
+
+Same fields as `11_synthetic_records/object_detections_sar_pan.geojson`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `permit_id` | text / null | permit the point falls in or near |
+| `aoi` | text | AOI id |
+| `cls` | text | `jcb_backhoe`, `excavator`, `dump_truck`, `tipper`, `suction_dredger`, `boat` … |
+| `confidence` | 0–1 | model score |
+| `sensor` | text | e.g. `Sentinel-1 IW`, `PAN 0.5 m (simulated)` |
+| `acq_time` | datetime | acquisition time |
+| `night`, `monsoon`, `inside_permit` | bool | flags as in section 2 |
+
+## 4. Raster overlays (PNG + bounds.json)
+
+A PNG must be the **bare image** (no title, axes or colour bar), north-up, so it can be draped on the map. Transparent pixels for "no data". Charts and figures for side panels go in `metrics/` or stay in `09_derived_products/`.
+
+`<name>.bounds.json`:
+```json
+{
+  "aoi": "MH_Wainganga_Bhandara_sand",
+  "kind": "m3_riverbed_score",
+  "title": "Riverbed sand disturbance (M3)",
+  "date": "2025-12-13",
+  "bounds": [79.59, 21.11, 79.71, 21.23],
+  "crs": "EPSG:4326",
+  "simulated": false,
+  "legend": {"min": 0, "max": 1, "unit": "score", "colormap": "inferno"}
+}
+```
+`bounds` = `[min_lon, min_lat, max_lon, max_lat]`. Reproject to EPSG:4326 before writing the PNG (`rasterio.warp`), or the overlay will be shifted.
+
+Kinds to use: `m1_mine_probability`, `m2_change`, `m3_riverbed_score`, `m5_ddsm`.
+
+> Note: the existing figures in `09_derived_products/*.png` have titles and colour bars, so the API lists them as `overlay: false` (side-panel only). The Sentinel quicklooks are bare images and are used as map overlays with the AOI box as approximate bounds.
+
+## 5. Metrics (CSV)
+
+One file per model, `metrics/<model>.csv`, columns: `model, aoi, metric, value, n, notes`. Example row: `M1, MH_Tapi_Jalgaon_sand, F1, 0.81, 1240, leave-one-AOI-out`.
+
+## 6. What the API serves (for the Developer)
+
+Base URL `http://localhost:8000` (or `/api` through the web container). Full docs at `/docs`.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | counts and PostGIS version |
+| `GET /aois` | 11 AOI polygons with `alert_count`, `penalty_inr` |
+| `GET /alerts?aoi=&district=&state=&status=&mineral=&outside_permit=true` | alert points, highest penalty first |
+| `GET /alerts/{alert_id}` | alert + permit polygon + e-TP summary + monthly trips + detections + evidence pack + notice files |
+| `GET /permits?aoi=&district=&mineral=` | permit polygons |
+| `GET /permits/{permit_id}` | permit + e-TP summary + monthly trips + alert ids |
+| `GET /detections?aoi=&permit_id=&cls=&night=&inside_permit=` | detection points |
+| `GET /etp?permit_id=&district=&flag=night\|over_permit\|rapid_repeat` | e-TP rows |
+| `GET /layers?aoi=&kind=&overlay=true` | image list with `url`, `bounds`, `acq_date` |
+| `GET /kpis?district=` | dashboard tiles |
+| `GET /triggers/summary` | MSS triggers by state |
+| `GET /files/<path>` | the image files themselves |
+
+Every record carries `simulated: true/false`. The UI must show a **Simulated** tag wherever it is true.
+
+## 7. Coming on Day 2 (Senior Developer)
+
+`POST /cases` (case file with SHA-256 evidence chain), rules results, penalty from `penalty_assumptions.json`; Day 3 `POST /cases/{id}/notice` and approve. Field lists will be added here before they are built.
