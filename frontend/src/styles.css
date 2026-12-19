@@ -397,3 +397,8 @@ button { min-height:36px; }
   .alert-nums { flex-wrap:wrap; gap:4px 10px; }
   .map-status { width:calc(100% - 16px); }
 }
+
+.map-control-stack .map-terrain-source { max-width:190px; padding-top:5px; border-top:1px solid #d7dfe4; color:#53677a; font-size:10px; line-height:1.4; }
+.cesium-viewer-cesiumWidgetContainer { position:absolute; inset:0; }
+.cesium-viewer canvas { display:block; }
+.terrain-map-wrap { background:#dce5e3; }

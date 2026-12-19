@@ -23,6 +23,12 @@ const CUT = ['#e5cf55', '#eda844', '#e7763d', '#c83d37'];
 const FILL = ['#2367a5', '#318db8', '#4db6cb', '#94e5e6'];
 const ELEVATION = ['#426d5b', '#648664', '#89976b', '#b3a66c', '#d0bb83', '#e4d8b8'];
 
+function elevationSamples(analysis: TerrainAnalysis, mode: SurfaceMode) {
+  const source = mode === 'before' ? analysis.grid.before_elevation_m : analysis.grid.elevation_m;
+  const values = source.flat().filter((value): value is number => value !== null && Number.isFinite(value));
+  return { source, min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 1 };
+}
+
 function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number, col: number, elevationMin: number, elevationMax: number): string {
   const { grid } = analysis;
   if (mode === 'change') {
@@ -36,12 +42,59 @@ function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number
   return ELEVATION[Math.min(ELEVATION.length - 1, Math.floor(((value - elevationMin) / Math.max(elevationMax - elevationMin, 0.001)) * ELEVATION.length))];
 }
 
+/** Use the uploaded surface itself as local Cesium terrain, so imagery and mesh share heights. */
+function makeLocalTerrainProvider(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: number) {
+  const { grid } = analysis;
+  const { source, min } = elevationSamples(analysis, mode === 'change' ? 'after' : mode);
+  const coordinates = grid.coordinates.flat().filter((point): point is [number, number] => !!point && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+  const longitudes = coordinates.map((point) => point[0]), latitudes = coordinates.map((point) => point[1]);
+  const west = Math.min(...longitudes), east = Math.max(...longitudes);
+  const south = Math.min(...latitudes), north = Math.max(...latitudes);
+  const width = 65, height = 65;
+  const tilingScheme = new Cesium.GeographicTilingScheme();
+
+  return new Cesium.CustomHeightmapTerrainProvider({
+    width,
+    height,
+    tilingScheme,
+    credit: 'Local terrain surface: uploaded DEM/DSM',
+    callback: (x, y, level) => {
+      const rect = tilingScheme.tileXYToRectangle(x, y, level);
+      const heights = new Float32Array(width * height);
+      for (let row = 0; row < height; row += 1) {
+        const lat = Cesium.Math.toDegrees(rect.north - (rect.north - rect.south) * row / (height - 1));
+        for (let col = 0; col < width; col += 1) {
+          const lon = Cesium.Math.toDegrees(rect.west + (rect.east - rect.west) * col / (width - 1));
+          let value = min;
+          if (lon >= west && lon <= east && lat >= south && lat <= north) {
+            const gridCol = Math.max(0, Math.min(grid.width - 1, (lon - west) / Math.max(east - west, 1e-12) * (grid.width - 1)));
+            const gridRow = Math.max(0, Math.min(grid.height - 1, (north - lat) / Math.max(north - south, 1e-12) * (grid.height - 1)));
+            const r0 = Math.floor(gridRow), c0 = Math.floor(gridCol);
+            const r1 = Math.min(grid.height - 1, r0 + 1), c1 = Math.min(grid.width - 1, c0 + 1);
+            const candidates = [source[r0]?.[c0], source[r0]?.[c1], source[r1]?.[c0], source[r1]?.[c1]]
+              .filter((sample): sample is number => sample !== null && sample !== undefined && Number.isFinite(sample));
+            if (candidates.length) {
+              const rowMix = gridRow - r0, colMix = gridCol - c0;
+              const a = source[r0]?.[c0], b = source[r0]?.[c1], c = source[r1]?.[c0], d = source[r1]?.[c1];
+              if ([a, b, c, d].every((sample) => sample !== null && sample !== undefined && Number.isFinite(sample))) {
+                const va = a as number, vb = b as number, vc = c as number, vd = d as number;
+                value = (va * (1 - colMix) + vb * colMix) * (1 - rowMix) + (vc * (1 - colMix) + vd * colMix) * rowMix;
+              } else {
+                value = candidates.reduce((sum, sample) => sum + sample, 0) / candidates.length;
+              }
+            }
+          }
+          heights[row * width + col] = min + (value - min) * exaggeration;
+        }
+      }
+      return heights;
+    },
+  });
+}
+
 function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: number, opacity: number) {
   const { grid } = analysis;
-  const surface = mode === 'before' ? grid.before_elevation_m : grid.elevation_m;
-  const valid = surface.flat().filter((value): value is number => value !== null && Number.isFinite(value));
-  const baseElevation = valid.length ? Math.min(...valid) : 0;
-  const elevationMax = valid.length ? Math.max(...valid) : 1;
+  const { source: surface, min: baseElevation, max: elevationMax } = elevationSamples(analysis, mode);
   const vertexCache: (Cesium.Cartesian3 | null)[][] = Array.from({ length: grid.height }, () => Array(grid.width).fill(null));
   const getVertex = (row: number, col: number) => {
     const cached = vertexCache[row]?.[col];
@@ -50,7 +103,8 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
     const z = surface[row]?.[col];
     if (!ll || z === null || z === undefined || !Number.isFinite(z)) return null;
     const raised = baseElevation + (z - baseElevation) * exaggeration;
-    const point = Cesium.Cartesian3.fromDegrees(ll[0], ll[1], raised);
+    // A small rendering lift prevents z-fighting against the matching local terrain provider.
+    const point = Cesium.Cartesian3.fromDegrees(ll[0], ll[1], raised + 0.2);
     vertexCache[row][col] = point;
     return point;
   };
@@ -68,8 +122,7 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
         batch = { color, positions: [], indices: [] };
         batches.set(colorHex, batch);
       }
-      const triangles = [[0, 2, 1], [1, 2, 3]];
-      for (const triangle of triangles) {
+      for (const triangle of [[0, 2, 1], [1, 2, 3]]) {
         const points = triangle.map((index) => corners[index]!) as Cesium.Cartesian3[];
         const start = batch.positions.length / 3;
         for (const point of points) batch.positions.push(point.x, point.y, point.z);
@@ -147,8 +200,6 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         selectionIndicator: false,
         timeline: false,
         terrainProvider: new Cesium.EllipsoidTerrainProvider(),
-        skyBox: false,
-        skyAtmosphere: false,
         requestRenderMode: false,
       });
     } catch (error) {
@@ -158,7 +209,6 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     viewerRef.current = viewer;
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#d5e0df');
     viewer.scene.globe.enableLighting = false;
-    viewer.scene.globe.showGroundAtmosphere = false;
     viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(79.63, 21.106, 9000),
       orientation: { heading: 0, pitch: Cesium.Math.toRadians(-45), roll: 0 },
@@ -188,6 +238,21 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       imageryRef.current = null;
     };
   }, [onMapError]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+    try {
+      viewer.terrainProvider = analysis
+        ? makeLocalTerrainProvider(analysis, mode, exaggeration)
+        : new Cesium.EllipsoidTerrainProvider();
+      viewer.scene.globe.depthTestAgainstTerrain = true;
+      viewer.scene.requestRender();
+    } catch (error) {
+      onMapError(error instanceof Error ? `Could not build 3D terrain context: ${error.message}` : 'Could not build 3D terrain context.');
+      viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+    }
+  }, [analysis, mode, exaggeration, onMapError]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -252,12 +317,13 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         <button className={baseLayer === 'satellite' ? 'active' : ''} onClick={() => onBasemapChange('satellite')}>Satellite</button>
         <button className={baseLayer === 'streets' ? 'active' : ''} onClick={() => onBasemapChange('streets')}>Street</button>
       </div>
-      <label className="map-toggle"><input type="checkbox" checked={showDem} onChange={(event) => onShowDemChange(event.target.checked)} /> Elevation mesh</label>
+      <label className="map-toggle"><input type="checkbox" checked={showDem} onChange={(event) => onShowDemChange(event.target.checked)} /> Analysis mesh overlay</label>
       <div className="pitch-switch">
         <button onClick={() => setPitch(-90)}>Top view</button>
         <button onClick={() => setPitch(-37)}>3D view</button>
       </div>
       <label className="map-opacity">Mesh opacity <input aria-label="Mesh opacity" type="range" min="0.25" max="1" step="0.05" value={opacity} onChange={(event) => onOpacityChange(Number(event.target.value))} /></label>
+      <span className="map-terrain-source">{analysis ? 'Local 3D relief: current DEM/DSM' : 'Local terrain relief appears after DEM upload'}</span>
     </div>
     {isDemo && <span className="map-demo-tag">Illustrative synthetic DEM</span>}
   </div>;
