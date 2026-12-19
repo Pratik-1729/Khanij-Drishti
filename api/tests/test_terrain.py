@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
+from rasterio.warp import transform as warp_transform
 
 from api.app.terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 
@@ -64,22 +65,38 @@ class TerrainTests(unittest.TestCase):
         with self.assertRaisesRegex(TerrainInputError, "Could not read"):
             build_dem_surface(b"not a GeoTIFF")
 
-    def test_different_projected_crs_is_rejected(self):
-        before = make_dem([[10, 11], [12, 13]], crs="EPSG:32643")
-        after = make_dem([[9, 10], [11, 12]], crs="EPSG:32644")
-        with self.assertRaisesRegex(TerrainInputError, "different CRSs"):
-            analyze_dem_pair(before, after)
+    def test_different_projected_crs_is_reprojected_to_common_grid(self):
+        source_x, source_y = 500000, 2100000
+        lon, lat = warp_transform("EPSG:32643", "EPSG:4326", [source_x], [source_y])
+        east, north = warp_transform("EPSG:4326", "EPSG:32644", lon, lat)
+        before = make_dem([[10, 11, 12, 13]] * 4, crs="EPSG:32643")
+        after = make_dem([[9, 10, 11, 12]] * 4, transform=from_origin(east[0], north[0], 2, 2), crs="EPSG:32644")
+        result = analyze_dem_pair(before, after)
+        self.assertEqual(result["crs"], "EPSG:32643")
+        self.assertGreater(result["metrics"]["valid_cells"], 0)
 
-    def test_misaligned_grids_are_rejected(self):
-        before = make_dem([[10, 11], [12, 13]])
-        after = make_dem([[9, 10], [11, 12]], transform=from_origin(500001, 2100000, 2, 2))
-        with self.assertRaisesRegex(TerrainInputError, "not aligned"):
-            analyze_dem_pair(before, after)
+    def test_misaligned_grids_are_resampled_to_common_grid(self):
+        before = make_dem([[10] * 4] * 4)
+        after = make_dem([[9] * 4] * 4, transform=from_origin(500001, 2100000, 2, 2))
+        result = analyze_dem_pair(before, after)
+        self.assertGreater(result["metrics"]["valid_cells"], 0)
+        self.assertTrue(result["quality_note"].startswith("Preliminary raster differencing."))
 
-    def test_geographic_crs_is_rejected_for_volume(self):
-        dem = make_dem([[10, 11], [12, 13]], crs="EPSG:4326")
-        with self.assertRaisesRegex(TerrainInputError, "projected"):
-            build_dem_surface(dem)
+    def test_geographic_crs_is_auto_reprojected_to_local_utm(self):
+        dem = make_dem([[10, 11, 12], [12, 13, 14], [14, 15, 16]],
+                       transform=from_origin(75, 20, 0.0001, 0.0001), crs="EPSG:4326")
+        result = build_dem_surface(dem)
+        self.assertEqual(result["crs"], "EPSG:32643")
+        self.assertEqual(result["metrics"]["potential_removed_m3"], 0)
+        self.assertGreater(result["grid"]["coordinates"][0][0][0], 74)
+
+    def test_geographic_dem_pair_is_aligned_before_comparison(self):
+        transform = from_origin(75, 20, 0.0001, 0.0001)
+        before = make_dem([[10] * 4] * 4, transform=transform, crs="EPSG:4326")
+        after = make_dem([[9] * 4] * 4, transform=transform, crs="EPSG:4326")
+        result = analyze_dem_pair(before, after)
+        self.assertEqual(result["crs"], "EPSG:32643")
+        self.assertGreater(result["metrics"]["valid_cells"], 0)
 
 
 if __name__ == "__main__":

@@ -76,7 +76,11 @@ export default function OperationsDashboard() {
     alerts?.features.forEach((feature) => found.add(feature.properties.district));
     return [...found].sort();
   }, [aois, alerts]);
-  const selectAlert = (id: string) => setSelectedAlert((current) => current === id ? null : id);
+  const selectAlert = (id: string) => {
+    setSelectedAlert((current) => current === id ? null : id);
+    const alert = alerts?.features.find((feature) => feature.properties.alert_id === id);
+    if (alert) setSelectedAoi(alert.properties.aoi_id);
+  };
   const imagery = layers.find((layer) => layer.layer_id === layerId) ?? null;
 
   return <>

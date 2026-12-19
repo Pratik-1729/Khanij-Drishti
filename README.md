@@ -54,7 +54,7 @@ DATA_CONTRACT.md  formats agreed between AI, backend and frontend
 
 ## DEM terrain workspace
 
-The default **Operations** view shows AOIs, permits, alerts and satellite context. **Terrain studio** starts with a clearly labelled synthetic example; upload compatible before/after GeoTIFF DEMs in the survey panel to run preliminary change analysis. The current API requires projected, matching grids; automatic reprojection/alignment is still a planned step. Horizontal reprojection alone does not resolve unknown vertical units or datum. The app reports preliminary cut/fill estimates, changed area and threshold; it does not determine legality.
+The default **Operations** view shows AOIs, permits, alerts and satellite context. **Terrain studio** starts with a clearly labelled synthetic example; upload compatible before/after GeoTIFF DEMs in the survey panel to run preliminary change analysis. The API automatically reprojects inputs to a local metre-based UTM CRS and aligns pairs to their shared horizontal grid. This does not guarantee true feature co-registration or resolve unknown vertical units/datum. The app reports preliminary cut/fill estimates, changed area and threshold; it does not determine legality.
 
 CesiumJS renders both the operations globe and terrain mesh. Terrain studio keeps the imagery globe visible when no DEM is loaded; the uploaded elevation grid—not basemap elevation—is the analysis surface. Streets use OpenStreetMap tiles and satellite imagery uses Esri World Imagery; verify provider availability, terms and attribution before operational deployment. Set `VITE_TERRAIN_DEMO_ENABLED=false` in `frontend/.env.local` for Vite development, or in the Compose `.env` before building the web image, to hide the synthetic terrain fixture.
 

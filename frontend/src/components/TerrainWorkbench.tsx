@@ -97,7 +97,7 @@ function explainUploadError(status: number, detail?: string) {
   const explanation = detail?.trim();
   if (status === 413) return 'Upload too large. Each GeoTIFF must be under 100 MB.';
   if (status === 415) return 'Unsupported file type. Choose a GeoTIFF DEM or DSM (.tif or .tiff).';
-  if (status === 422) return `The elevation data failed validation: ${explanation || 'check the CRS, grid alignment, elevation units, band count, and NoData mask.'}`;
+  if (status === 422) return `The elevation data failed validation: ${explanation || 'check the declared CRS, overlapping coverage, elevation units, band count, and NoData mask.'}`;
   if (explanation) return `Upload or processing failed: ${explanation}`;
   return `Processing failed (HTTP ${status}). Check the file and try again.`;
 }
@@ -307,7 +307,7 @@ export function TerrainWorkbench() {
           <small>Changes at or below this value are excluded from the cut/fill estimate.</small>
         </div>}
         <button className="analyze-button" disabled={busy} onClick={runAnalysis}>{busy ? 'Processing DEM…' : analysisMode === 'single' ? 'Build terrain mesh' : 'Analyze terrain change'}<span>→</span></button>
-        <div className="input-guidance"><b>Input requirements</b><ul><li>GeoTIFF DEM/DSM only</li><li>Projected metre CRS; elevation values in metres</li>{analysisMode === 'pair' && <li>Matching aligned grids and common vertical datum</li>}<li>Single-band elevations with valid NoData masks</li><li>Up to 100 MB per file and 4 million cells</li></ul><p>LAS/LAZ point-cloud upload and processing are intentionally not supported.</p></div>
+        <div className="input-guidance"><b>Input requirements</b><ul><li>GeoTIFF DEM/DSM only</li><li>Declared CRS; inputs are auto-reprojected to a local metre grid</li><li>Elevation values in metres; verify vertical units and datum</li>{analysisMode === 'pair' && <li>Common coverage and true survey co-registration</li>}<li>Single-band elevations with valid NoData masks</li><li>Up to 100 MB per file and 4 million cells</li></ul><p>LAS/LAZ point-cloud upload and processing are intentionally not supported.</p></div>
         {analysis && <div className="quality-card"><div className="quality-head"><span className="quality-check">✓</span><b>Quality &amp; limitations</b></div><p>{analysis.quality_note}</p><p>Potential change is an investigation cue, not proof of extraction. Survey accuracy, vertical datum, water level, vegetation and natural sediment movement need independent review.</p></div>}
         {analysis ? <div className="source-card"><span>ACTIVE GRID</span><b>{analysis.grid.width} × {analysis.grid.height} preview</b><small>{analysis.crs}</small><small>{analysis.metrics.valid_cells.toLocaleString('en-IN')} valid elevation cells</small></div>
           : <div className="source-card"><span>ACTIVE GRID</span><b>No mesh loaded</b><small>Select a DEM/DSM GeoTIFF to begin.</small></div>}
