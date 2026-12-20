@@ -1,6 +1,8 @@
 {
   "app_title": "KhanijDrishti",
   "app_subtitle": "Mining & Sand Enforcement",
+  "nav_terrain": "Terrain studio",
+  "nav_operations": "Operations",
   "role": "Role",
   "role_officer": "Mining Officer",
   "role_collector": "District Collector",
@@ -43,5 +45,11 @@
   "kpi_penalty": "Penalty identified",
   "kpi_days": "Median days to notice",
   "count_shown": "shown",
-  "pick_area_for_imagery": "Pick an area to see satellite imagery"
+  "pick_area_for_imagery": "Pick an area to see satellite imagery",
+  "workflow_label": "Investigation workflow",
+  "workflow_select": "Select site",
+  "workflow_change": "Review change",
+  "workflow_terrain": "Inspect 3D terrain",
+  "workflow_permit": "Check permit",
+  "workflow_case": "Prepare case"
 }

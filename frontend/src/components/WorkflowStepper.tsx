@@ -1,0 +1,25 @@
+import { useI18n } from '../i18n';
+import type { AppView } from './TopBar';
+
+const steps = ['workflow_select', 'workflow_change', 'workflow_terrain', 'workflow_permit', 'workflow_case'] as const;
+
+export function WorkflowStepper({ view }: { view: AppView }) {
+  const { t } = useI18n();
+  const current = view === 'operations' ? 1 : 3;
+  return (
+    <nav className="workflow-strip" aria-label={t('workflow_label')}>
+      <ol>
+        {steps.map((key, index) => {
+          const number = index + 1;
+          const isCurrent = number === current;
+          return (
+            <li key={key} className={isCurrent ? 'current' : ''} aria-current={isCurrent ? 'step' : undefined}>
+              <span className="workflow-number" aria-hidden="true">{String(number).padStart(2, '0')}</span>
+              <span>{t(key)}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}

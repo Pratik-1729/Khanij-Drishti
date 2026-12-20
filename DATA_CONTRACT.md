@@ -107,8 +107,12 @@ Base URL `http://localhost:8000` (or `/api` through the web container). Full doc
 | `GET /kpis?district=` | dashboard tiles |
 | `GET /triggers/summary` | MSS triggers by state |
 | `GET /files/<path>` | the image files themselves |
+| `POST /terrain/mesh` | one projected GeoTIFF DEM → compact height grid for Three.js mesh rendering |
+| `POST /terrain/analyze` | aligned before/after GeoTIFF DEMs → change grid, potential cut/fill, area and threshold metadata |
 
 Every record carries `simulated: true/false`. The UI must show a **Simulated** tag wherever it is true.
+
+Terrain endpoints accept single-band GeoTIFF elevation rasters only (100 MB maximum per upload, 4 million cells maximum). Before/after rasters must use the same projected metre CRS, dimensions and aligned grid. They return at most a 160 × 160 averaged preview grid, including `grid.coordinates` as WGS84 `[longitude, latitude]` sample positions for the MapLibre/Three.js surface; full-resolution rasters are used for the preliminary cut/fill and changed-area calculations. No LAS/LAZ upload, conversion or visualization is supported. These calculations do not estimate survey uncertainty and are not legal findings.
 
 ## 7. Coming on Day 2 (Senior Developer)
 

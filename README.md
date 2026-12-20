@@ -2,7 +2,9 @@
 
 Mining and sand enforcement from satellite data · **Jensen-vdia Energies**
 
-Detects illegal mining and sand extraction, measures the volume removed, checks it against permits and e-Transit Passes, and produces a case file and a notice in Marathi and English. Permits, e-TPs, alerts and close-up radar are **simulated** for the POC.
+KhanijDrishti is a mining-surveillance investigation POC. It combines a CesiumJS operations globe with a georeferenced 3D terrain workspace. Uploaded DEM/DSM elevation data is rendered as the analysis mesh; satellite and street imagery provide map context only. DEM comparison metrics are preliminary. Permits, e-TPs, alerts and the built-in terrain preview may be **simulated**; the app does not independently determine illegality.
+
+The terrain workflow accepts single-band GeoTIFF DEM/DSM data only. LAS/LAZ point-cloud upload, processing and visualization are intentionally out of scope. The browser renders a compact georeferenced elevation grid in CesiumJS and can export the displayed surface as GLB.
 
 ## Run it (Docker, Windows + WSL2)
 
@@ -33,7 +35,7 @@ api/            FastAPI + loader (Python 3.12)
   app/main.py     endpoints
   app/load.py     loads data into PostGIS
   app/schema.sql  tables
-frontend/       React + TypeScript + MapLibre web app (see frontend/README.md)
+frontend/       React + TypeScript + CesiumJS web app (see frontend/README.md)
 web/            old single-page placeholder, no longer used (safe to delete)
 scripts/        sync_data, reset_demo
 data/           local copy of the data pack (not in git)
@@ -45,7 +47,25 @@ DATA_CONTRACT.md  formats agreed between AI, backend and frontend
 | Role | Owns |
 |---|---|
 | Senior Developer | database, API, rules engine, case files, notices, merges |
-| Developer | React + MapLibre app, dashboard, 3D twin, mobile view |
+| Developer | React + CesiumJS app, dashboard, 3D twin, mobile view |
 | AI Engineer | models M1–M6, writes outputs to `14_app_data/` per the data contract |
 
 `main` always runs. One feature branch per task; the Senior Developer merges. Anything simulated carries a **Simulated** tag in the UI.
+
+## DEM terrain workspace
+
+The default **Operations** view shows AOIs, permits, alerts and satellite context. **Terrain studio** starts with a clearly labelled synthetic example; upload compatible before/after GeoTIFF DEMs in the survey panel to run preliminary change analysis. The API automatically reprojects inputs to a local metre-based UTM CRS and aligns pairs to their shared horizontal grid. This does not guarantee true feature co-registration or resolve unknown vertical units/datum. The app reports preliminary cut/fill estimates, changed area and threshold; it does not determine legality.
+
+CesiumJS renders both the operations globe and terrain mesh. Terrain studio keeps the imagery globe visible when no DEM is loaded; the uploaded elevation grid—not basemap elevation—is the analysis surface. Streets use OpenStreetMap tiles and satellite imagery uses Esri World Imagery; verify provider availability, terms and attribution before operational deployment. Set `VITE_TERRAIN_DEMO_ENABLED=false` in `frontend/.env.local` for Vite development, or in the Compose `.env` before building the web image, to hide the synthetic terrain fixture.
+
+For offline conversion, install `api/requirements.txt` and run:
+
+```bash
+# Convert one GeoTIFF to a compact height grid for CesiumJS mesh rendering
+python tools/dem_to_mesh.py --dem terrain.tif --out terrain.json
+
+# Compare aligned before/after DEMs and write a mesh-ready change grid + metrics
+python tools/dem_to_mesh.py --before before.tif --after after.tif --out change.json --min-change 0.10
+```
+
+The FastAPI endpoints are `POST /terrain/mesh` (one DEM) and `POST /terrain/analyze` (before/after pair). The frontend uses `/api/terrain/analyze`. The output GLB from the workspace is a visualization derivative; the source GeoTIFF remains the analytical input. No LAS/LAZ tools are included.

@@ -4,6 +4,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+ARG VITE_TERRAIN_DEMO_ENABLED=true
+ENV VITE_TERRAIN_DEMO_ENABLED=$VITE_TERRAIN_DEMO_ENABLED
 RUN npm run build
 
 FROM nginx:1.27-alpine

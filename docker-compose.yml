@@ -34,7 +34,10 @@ services:
       db: { condition: service_healthy }
 
   web:
-    build: ./frontend          # React + MapLibre app, served by nginx; /api is proxied to the api service
+    build:
+      context: ./frontend     # React app, served by nginx; /api is proxied to the api service
+      args:
+        VITE_TERRAIN_DEMO_ENABLED: ${VITE_TERRAIN_DEMO_ENABLED:-true}
     ports: ["8080:80"]
     depends_on: [api]
 
