@@ -1030,3 +1030,9 @@ input[type="range"] { accent-color:var(--primary); }
   .terrain-stack-card em { font-size:6px; }
   .map-control-stack { top:7px; right:7px; left:auto; }
 }
+
+/* Compact navigation controls for the operations globe. */
+.cesium-operations-shell { overflow:hidden; }
+.map-nav-controls { position:absolute; z-index:6; top:14px; right:14px; display:flex; gap:6px; padding:5px; border:1px solid var(--border,#cbd5df); border-radius:10px; background:var(--card,#fff); box-shadow:0 4px 16px #10251e24; }
+.map-nav-controls .ui-button { width:36px; min-height:36px; padding:0; }
+@media(max-width:640px) { .map-nav-controls { top:8px; right:8px; gap:4px; padding:4px; } .map-nav-controls .ui-button { width:32px; min-height:32px; } }

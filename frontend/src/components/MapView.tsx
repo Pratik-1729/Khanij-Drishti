@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
+import { LocateFixed, Minus, Plus, Rotate3D } from 'lucide-react';
+import { Button } from './ui/Button';
+import { createGlobalTerrainProvider, createSatelliteImageryProvider } from '../mapProviders';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson';
 import { fileUrl, type AlertProps, type AoiProps, type Layer, type PermitProps } from '../api';
@@ -26,16 +29,13 @@ interface Props {
 
 const INDIA: [number, number, number, number] = [68, 7, 97.5, 35.5];
 
-function baseProvider(base: Basemap, theme: MapTheme) {
-  const isSatellite = base === 'satellite';
-  const url = isSatellite
-    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-    : theme === 'dark'
-      ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+function baseProvider(base: Basemap, theme: MapTheme, onError?: () => void) {
+  if (base === 'satellite') return createSatelliteImageryProvider(onError);
   return new Cesium.UrlTemplateImageryProvider({
-    url,
-    credit: isSatellite ? 'Imagery © Esri' : 'Basemap © Esri',
+    url: theme === 'dark'
+      ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    credit: 'Basemap © Esri',
     maximumLevel: 19,
   });
 }
@@ -66,6 +66,18 @@ export function MapView(p: Props) {
   useEffect(() => {
     if (!container.current) return;
     let viewer: Cesium.Viewer;
+    const onTileError = () => {
+      const now = Date.now();
+      if (now - lastError.current < 8000) return;
+      lastError.current = now;
+      handlers.current.onMapError('Map imagery or terrain is unavailable. Map overlays remain usable; check the network or switch basemaps.');
+    };
+    const globalTerrain = createGlobalTerrainProvider(() => {
+      if (viewerRef.current && !viewerRef.current.isDestroyed() && viewerRef.current.terrainProvider === globalTerrain) {
+        viewerRef.current.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+      }
+      onTileError();
+    });
     try {
       viewer = new Cesium.Viewer(container.current, {
         animation: false,
@@ -79,7 +91,7 @@ export function MapView(p: Props) {
         sceneModePicker: false,
         selectionIndicator: false,
         timeline: false,
-        terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+        terrainProvider: globalTerrain,
         skyBox: false,
         skyAtmosphere: false,
         requestRenderMode: false,
@@ -94,7 +106,7 @@ export function MapView(p: Props) {
     viewer.scene.globe.enableLighting = false;
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme));
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme, onTileError));
     if (handlers.current.basemap === 'theme' && handlers.current.theme === 'dark') {
       darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
     }
@@ -109,14 +121,6 @@ export function MapView(p: Props) {
       if (entityId.startsWith('alert:')) handlers.current.onSelectAlert(entityId.slice(6));
       if (entityId.startsWith('aoi:')) handlers.current.onSelectAoi(entityId.slice(4));
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
-    const onTileError = () => {
-      const now = Date.now();
-      if (now - lastError.current < 8000) return;
-      lastError.current = now;
-      handlers.current.onMapError('Basemap tiles are unavailable. AOI and alert overlays remain usable; try switching the basemap or check the network.');
-    };
-    imageryRef.current.imageryProvider.errorEvent.addEventListener(onTileError);
-
     viewer.camera.setView({ destination: Cesium.Rectangle.fromDegrees(...INDIA) });
     return () => {
       resizeObserver.disconnect();
@@ -137,16 +141,15 @@ export function MapView(p: Props) {
     darkReferenceRef.current = null;
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme));
-    if (p.basemap === 'theme' && p.theme === 'dark') {
-      darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
-    }
-    imageryRef.current.imageryProvider.errorEvent.addEventListener(() => {
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme, () => {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
       lastError.current = now;
-      p.onMapError('Basemap tiles are unavailable. AOI and alert overlays remain usable; try switching the basemap or check the network.');
-    });
+      p.onMapError('Map imagery is unavailable. Map overlays remain usable; check the network or switch basemaps.');
+    }));
+    if (p.basemap === 'theme' && p.theme === 'dark') {
+      darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
+    }
   }, [p.basemap, p.theme, p.onMapError]);
 
   useEffect(() => {
@@ -235,5 +238,36 @@ export function MapView(p: Props) {
     }
   }, [p.aois, p.permits, p.alerts, p.selectedAlertId, p.selectedAoi, p.toggles]);
 
-  return <div ref={container} className="map cesium-operations-map" role="region" aria-label="Interactive operations map with alert and permit overlays" tabIndex={0} />;
+  const zoom = (direction: 'in' | 'out') => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+    const amount = Math.max(500, viewer.camera.positionCartographic.height * 0.3);
+    viewer.camera[direction === 'in' ? 'zoomIn' : 'zoomOut'](amount);
+  };
+  const toggleTilt = () => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+    const camera = viewer.camera;
+    camera.flyTo({
+      destination: camera.positionWC,
+      orientation: { heading: camera.heading, pitch: camera.pitch > -Math.PI / 3 ? -Math.PI / 2 : -Math.PI / 4, roll: 0 },
+      duration: 0.45,
+    });
+  };
+  const resetView = () => viewerRef.current?.camera.flyTo({
+    destination: Cesium.Rectangle.fromDegrees(...INDIA),
+    orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
+    duration: 0.65,
+  });
+
+  return <div className="map cesium-operations-shell" role="region" aria-label="Interactive operations map with alert and permit overlays">
+    <div ref={container} className="cesium-operations-map" tabIndex={0} />
+    <div className="map-nav-controls" role="toolbar" aria-label="Map navigation"
+      onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onTouchStart={(event) => event.stopPropagation()}>
+      <Button variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoom('in')}><Plus size={17} /></Button>
+      <Button variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoom('out')}><Minus size={17} /></Button>
+      <Button variant="outline" aria-label="Tilt 3D view" title="Tilt 3D view" onClick={toggleTilt}><Rotate3D size={17} /></Button>
+      <Button variant="outline" aria-label="Reset view to India" title="Reset view to India" onClick={resetView}><LocateFixed size={17} /></Button>
+    </div>
+  </div>;
 }

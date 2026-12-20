@@ -8,6 +8,7 @@ import { Popover } from './ui/Popover';
 import { Slider } from './ui/Slider';
 import { Switch } from './ui/Switch';
 import type { SurfaceMode, TerrainAnalysis } from './TerrainWorkbench';
+import { createGlobalTerrainProvider, createSatelliteImageryProvider } from '../mapProviders';
 
 type BaseLayer = 'satellite' | 'theme';
 type MapTheme = 'light' | 'dark';
@@ -186,14 +187,12 @@ function darkReferenceProvider() {
 }
 
 function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) {
-  const isSatellite = base === 'satellite';
+  if (base === 'satellite') return createSatelliteImageryProvider(onError);
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: isSatellite
-      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-      : theme === 'dark'
-        ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-        : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    credit: isSatellite ? 'Imagery © Esri' : 'Basemap © Esri',
+    url: theme === 'dark'
+      ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    credit: 'Basemap © Esri',
     maximumLevel: 19,
   });
   provider.errorEvent.addEventListener(onError);
@@ -206,6 +205,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
+  const globalTerrainRef = useRef<ReturnType<typeof createGlobalTerrainProvider> | null>(null);
   const [openTool, setOpenTool] = useState<'analysis' | 'map' | 'view' | 'export' | null>(null);
   const propsRef = useRef({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError });
   propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
@@ -217,6 +217,19 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
   useEffect(() => {
     if (!host.current) return;
     let viewer: Cesium.Viewer;
+    let globalTerrain: ReturnType<typeof createGlobalTerrainProvider>;
+    globalTerrain = createGlobalTerrainProvider(() => {
+      const activeViewer = viewerRef.current;
+      if (activeViewer && !activeViewer.isDestroyed() && activeViewer.terrainProvider === globalTerrain) {
+        activeViewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+      }
+      const now = Date.now();
+      if (now - lastError.current >= 8000) {
+        lastError.current = now;
+        propsRef.current.onMapError('Global terrain tiles are unavailable. The 3D globe remains available; check the network.');
+      }
+    });
+    globalTerrainRef.current = globalTerrain;
     try {
       viewer = new Cesium.Viewer(host.current, {
         animation: false,
@@ -230,7 +243,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         sceneModePicker: false,
         selectionIndicator: false,
         timeline: false,
-        terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+        terrainProvider: globalTerrain,
         requestRenderMode: false,
       });
     } catch (error) {
@@ -269,6 +282,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       resizeObserver.disconnect();
       if (!viewer.isDestroyed()) viewer.destroy();
       viewerRef.current = null;
+      globalTerrainRef.current = null;
       meshRef.current = null;
       imageryRef.current = null;
       darkReferenceRef.current = null;
@@ -281,7 +295,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     try {
       viewer.terrainProvider = analysis
         ? makeLocalTerrainProvider(analysis, mode, exaggeration)
-        : new Cesium.EllipsoidTerrainProvider();
+        : globalTerrainRef.current ?? new Cesium.EllipsoidTerrainProvider();
       viewer.scene.globe.depthTestAgainstTerrain = true;
       viewer.scene.requestRender();
     } catch (error) {
