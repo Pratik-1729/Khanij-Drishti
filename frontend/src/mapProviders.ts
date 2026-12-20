@@ -8,15 +8,16 @@ export const ARCGIS_KEY_CONFIGURED = Boolean(arcgisKey);
 export const ESRI_IMAGERY_CREDIT = 'Powered by Esri · Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 export const OPEN_IMAGERY_CREDIT = 'Sentinel-2 cloudless · © EOX IT Services GmbH';
 
-/** Key-free street basemaps; the dark CARTO tiles include labels and attribution. */
-export function createThemeImageryProvider(theme: 'light' | 'dark', onError?: () => void) {
+/** ArcGIS's shaded terrain basemap; imagery is draped over the app's 3D elevation surface. */
+export function createThemeImageryProvider(onError?: () => void) {
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: theme === 'dark'
-      ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
-      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    credit: theme === 'dark' ? '© OpenStreetMap contributors © CARTO' : '© OpenStreetMap contributors',
+    url: arcgisKey
+      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey)}`
+      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}',
+    credit: 'Terrain basemap © Esri, USGS, NOAA, and data providers',
     tilingScheme: new Cesium.WebMercatorTilingScheme(),
-    maximumLevel: 19,
+    // Stop at a broadly available terrain level; Cesium overzooms instead of hitting missing deeper tiles.
+    maximumLevel: 14,
   });
   if (onError) provider.errorEvent.addEventListener(onError);
   return provider;

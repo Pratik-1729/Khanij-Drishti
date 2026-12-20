@@ -1031,8 +1031,11 @@ input[type="range"] { accent-color:var(--primary); }
   .map-control-stack { top:7px; right:7px; left:auto; }
 }
 
-/* Compact navigation controls for the operations globe. */
+/* Compact district-overview basemap and navigation toolbar. */
 .cesium-operations-shell { overflow:hidden; }
-.map-nav-controls { position:absolute; z-index:6; top:14px; right:14px; display:flex; gap:6px; padding:5px; border:1px solid var(--border,#cbd5df); border-radius:10px; background:var(--card,#fff); box-shadow:0 4px 16px #10251e24; }
-.map-nav-controls .ui-button { width:36px; min-height:36px; padding:0; }
-@media(max-width:640px) { .map-nav-controls { top:8px; right:8px; gap:4px; padding:4px; } .map-nav-controls .ui-button { width:32px; min-height:32px; } }
+.map-toolbar { position:absolute; z-index:6; top:10px; left:10px; display:flex; align-items:center; gap:4px; padding:3px; border:1px solid var(--border,#cbd5df); border-radius:9px; background:var(--card,#fff); box-shadow:0 4px 16px #10251e24; }
+.map-quick-basemaps,.map-navigation-controls { display:flex; align-items:center; gap:2px; }
+.map-toolbar .ui-button { width:27px; min-width:27px; min-height:27px; padding:0; border-radius:6px; }
+.map-toolbar-divider { width:1px; height:18px; background:var(--border,#cbd5df); }
+.basemap-preview.theme { background:linear-gradient(135deg,#d9e2c5 0 25%,#a9bb91 26% 42%,#78946d 43% 57%,#b9aa84 58% 73%,#e1d6b6 74%); }
+@media(max-width:640px) { .map-toolbar { top:7px; left:7px; gap:3px; padding:2px; } .map-toolbar .ui-button { width:25px; min-width:25px; min-height:25px; } }

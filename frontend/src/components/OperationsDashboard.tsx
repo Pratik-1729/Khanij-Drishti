@@ -132,7 +132,7 @@ export default function OperationsDashboard({ search = '', theme }: { search?: s
           selectedId={selectedAlert} onSelect={selectAlert} loading={loadingAlerts} />
       </aside>
       <main className="map-wrap" aria-label={t('monitoring_map')}>
-        <MapView key={mapRevision} aois={aois} permits={permits} alerts={visibleAlerts} imagery={imagery} basemap={basemap} theme={theme} toggles={toggles}
+        <MapView key={mapRevision} aois={aois} permits={permits} alerts={visibleAlerts} imagery={imagery} basemap={basemap} onBasemapChange={setBasemap} theme={theme} toggles={toggles}
           selectedAlertId={selectedAlert} selectedAoi={selectedAoi}
           onSelectAlert={selectAlert} onSelectAoi={setSelectedAoi} onMapError={setMapError} />
         <ImageryPanel aoi={selectedAoi} layers={layers} selected={layerId} onSelect={setLayerId}

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
-import { LocateFixed, Minus, Plus, Rotate3D } from 'lucide-react';
+import { Globe, LocateFixed, Minus, Plus, Rotate3D, Satellite } from 'lucide-react';
 import { Button } from './ui/Button';
+import { useI18n } from '../i18n';
 import { createGlobalTerrainProvider, createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson';
@@ -18,6 +19,7 @@ interface Props {
   alerts: FeatureCollection<Point, AlertProps> | null;
   imagery: Layer | null;
   basemap: Basemap;
+  onBasemapChange: (base: Basemap) => void;
   theme: MapTheme;
   toggles: LayerToggles;
   selectedAlertId: string | null;
@@ -29,10 +31,10 @@ interface Props {
 
 const INDIA: [number, number, number, number] = [68, 7, 97.5, 35.5];
 
-function baseProvider(base: Basemap, theme: MapTheme, onError?: () => void) {
+function baseProvider(base: Basemap, onError?: () => void) {
   return base === 'satellite'
     ? createSatelliteImageryProvider(onError)
-    : createThemeImageryProvider(theme, onError);
+    : createThemeImageryProvider(onError);
 }
 
 function removeEntities(viewer: Cesium.Viewer, prefixes: string[]) {
@@ -41,6 +43,7 @@ function removeEntities(viewer: Cesium.Viewer, prefixes: string[]) {
 }
 
 export function MapView(p: Props) {
+  const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const imageryRef = useRef<Cesium.ImageryLayer | null>(null);
@@ -103,7 +106,7 @@ export function MapView(p: Props) {
     viewer.scene.globe.enableLighting = true;
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme, onTileError));
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, onTileError));
 
     const resizeObserver = new ResizeObserver(() => viewer.resize());
     resizeObserver.observe(container.current);
@@ -133,7 +136,7 @@ export function MapView(p: Props) {
     if (imageryRef.current) viewer.imageryLayers.remove(imageryRef.current, true);
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme, () => {
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, () => {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
       lastError.current = now;
@@ -251,12 +254,19 @@ export function MapView(p: Props) {
 
   return <div className="map cesium-operations-shell" role="region" aria-label="Interactive operations map with alert and permit overlays">
     <div ref={container} className="cesium-operations-map" tabIndex={0} />
-    <div className="map-nav-controls" role="toolbar" aria-label="Map navigation"
+    <div className="map-toolbar" role="toolbar" aria-label="Map controls"
       onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onTouchStart={(event) => event.stopPropagation()}>
-      <Button variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoom('in')}><Plus size={17} /></Button>
-      <Button variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoom('out')}><Minus size={17} /></Button>
-      <Button variant="outline" aria-label="Tilt 3D view" title="Tilt 3D view" onClick={toggleTilt}><Rotate3D size={17} /></Button>
-      <Button variant="outline" aria-label="Reset view to India" title="Reset view to India" onClick={resetView}><LocateFixed size={17} /></Button>
+      <div className="map-quick-basemaps" role="group" aria-label={t('basemap')}>
+        <Button variant={p.basemap === 'theme' ? 'primary' : 'outline'} aria-label={t('basemap_terrain')} title={t('basemap_terrain')} aria-pressed={p.basemap === 'theme'} onClick={() => p.onBasemapChange('theme')}><Globe size={15} /></Button>
+        <Button variant={p.basemap === 'satellite' ? 'primary' : 'outline'} aria-label={t('basemap_satellite')} title={t('basemap_satellite')} aria-pressed={p.basemap === 'satellite'} onClick={() => p.onBasemapChange('satellite')}><Satellite size={15} /></Button>
+      </div>
+      <span className="map-toolbar-divider" aria-hidden="true" />
+      <div className="map-navigation-controls" role="group" aria-label="Map navigation">
+        <Button variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoom('in')}><Plus size={14} /></Button>
+        <Button variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoom('out')}><Minus size={14} /></Button>
+        <Button variant="outline" aria-label="Tilt 3D view" title="Tilt 3D view" onClick={toggleTilt}><Rotate3D size={14} /></Button>
+        <Button variant="outline" aria-label="Reset view to India" title="Reset view to India" onClick={resetView}><LocateFixed size={14} /></Button>
+      </div>
     </div>
   </div>;
 }

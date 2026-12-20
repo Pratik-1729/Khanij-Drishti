@@ -178,10 +178,10 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
   });
 }
 
-function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) {
+function imageryProvider(base: BaseLayer, onError: () => void) {
   return base === 'satellite'
     ? createSatelliteImageryProvider(onError)
-    : createThemeImageryProvider(theme, onError);
+    : createThemeImageryProvider(onError);
 }
 
 export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, analysisMode,
@@ -259,7 +259,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         lastError.current = Date.now();
         propsRef.current.onMapError('Basemap tiles are unavailable. The elevation mesh remains visible; try switching the basemap or check the network.');
       };
-      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(propsRef.current.baseLayer, propsRef.current.theme, reportTileError));
+      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(propsRef.current.baseLayer, reportTileError));
       imageryRef.current.alpha = 1;
     } catch {
       handleError();
@@ -337,7 +337,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       };
       viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(theme === 'dark' ? '#101214' : '#e9efeb');
       viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(theme === 'dark' ? '#101214' : '#e9efeb');
-      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(baseLayer, theme, reportTileError));
+      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(baseLayer, reportTileError));
     } catch {
       onMapError('Selected basemap could not be initialized. Try the other basemap; your elevation mesh is still shown.');
     }
@@ -381,10 +381,10 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
           <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
             <div className="terrain-popover-heading">{t('basemap')}</div>
             <div className="terrain-popover-actions" role="group" aria-label={t('basemap')}>
-              <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_theme')}</Button>
+              <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_terrain')}</Button>
               <Button variant={baseLayer === 'satellite' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'satellite'} onClick={() => onBasemapChange('satellite')}>{t('basemap_satellite')}</Button>
             </div>
-            <span className="map-theme-note">{t('map_theme_follows_app')}</span>
+            <span className="map-theme-note">{t('basemap_terrain_note')}</span>
             <div className="map-toggle"><span>{t('analysis_mesh_overlay')}</span><Switch checked={showDem} onCheckedChange={onShowDemChange} aria-label={t('analysis_mesh_overlay')} /></div>
           </Popover.Content></Popover.Portal>
         </Popover.Root>
