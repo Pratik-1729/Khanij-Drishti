@@ -57,6 +57,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 class DemoJobRequest(BaseModel):
     simulate_retry: bool = False
     simulate_permanent_failure: bool = False
+    simulate_slow: bool = False
 
 
 # Images (quicklooks, figures, AI rasters) are served straight from the data folder.
@@ -246,8 +247,10 @@ def queue_demo_job(request: DemoJobRequest | None = None):
     """Queue a harmless test job; it only updates its own job status and result summary."""
     simulate_retry = request.simulate_retry if request else False
     simulate_permanent_failure = request.simulate_permanent_failure if request else False
+    simulate_slow = request.simulate_slow if request else False
     job_id, job_token = asset_store.create_job("demo.noop", {
         "simulate_retry": simulate_retry, "simulate_permanent_failure": simulate_permanent_failure,
+        "simulate_slow": simulate_slow,
     })
     asset_store.finish_job(job_id, "queued", 0, {"message": "Waiting for a worker."})
     envelope = JobEnvelope.create(job_id, "demo.noop")
@@ -382,14 +385,18 @@ def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-T
 @app.get("/worker/status", summary="Report recent background-worker heartbeats")
 def worker_status():
     state = one(
-        """SELECT count(*) FILTER (WHERE status='online' AND last_seen_at >= now() - interval '30 seconds')::int
+        """SELECT count(*) FILTER (WHERE status='online'
+                      AND broker_connected AND last_seen_at >= now() - interval '30 seconds')::int
                      AS online_workers,
-                  count(*) FILTER (WHERE status='online' AND current_job_id IS NOT NULL
+                  count(*) FILTER (WHERE status='online' AND last_seen_at >= now() - interval '30 seconds')::int
+                     AS live_processes,
+                  count(*) FILTER (WHERE status='online' AND broker_connected AND current_job_id IS NOT NULL
                                    AND last_seen_at >= now() - interval '30 seconds')::int AS active_jobs,
                   max(last_seen_at) AS last_seen_at
            FROM worker_heartbeats""")
     online = int(state["online_workers"] or 0)
     return {"status": "online" if online else "offline", "online_workers": online,
+            "live_processes": int(state["live_processes"] or 0),
             "active_jobs": int(state["active_jobs"] or 0), "last_seen_at": state["last_seen_at"]}
 
 

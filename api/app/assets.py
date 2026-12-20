@@ -99,8 +99,8 @@ def reset_failed_job_for_retry(job_id: UUID, token: str | None) -> str | None:
             raise ValueError("This job type does not support worker retry.")
         cur.execute(
             """UPDATE processing_jobs SET status='queued', progress=5, attempt_count=0,
-                 error_code=NULL, error_message=NULL, cancel_requested_at=NULL, result_summary=%s,
-                 started_at=now(), completed_at=NULL, last_heartbeat_at=NULL, updated_at=now()
+                 error_code=NULL, error_message=NULL, cancel_requested_at=NULL, execution_deadline_at=NULL,
+                 result_summary=%s, started_at=now(), completed_at=NULL, last_heartbeat_at=NULL, updated_at=now()
                WHERE job_id=%s""",
             (Jsonb({"message": "Manually retried; waiting for a worker."}), job_id),
         )

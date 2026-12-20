@@ -117,6 +117,7 @@ type PersistedSourceAsset = NonNullable<TerrainAnalysis['source_assets']>[number
 type WorkerHealthView = {
   status: 'online' | 'offline' | 'unknown';
   online_workers: number;
+  live_processes: number;
   active_jobs: number;
   last_seen_at?: string | null;
 };
@@ -213,7 +214,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [workerJob, setWorkerJob] = useState<WorkerJobView | null>(null);
   const [workerHealth, setWorkerHealth] = useState<WorkerHealthView>({
-    status: 'unknown', online_workers: 0, active_jobs: 0,
+    status: 'unknown', online_workers: 0, live_processes: 0, active_jobs: 0,
   });
   const [workerBusy, setWorkerBusy] = useState(false);
   const [workerError, setWorkerError] = useState('');
@@ -472,7 +473,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     URL.revokeObjectURL(url);
   };
 
-  const runQueueDemo = async (simulateRetry = false, simulatePermanentFailure = false) => {
+  const runQueueDemo = async (simulateRetry = false, simulatePermanentFailure = false, simulateSlow = false) => {
     if (workerBusy) return;
     setWorkerBusy(true);
     setWorkerError('');
@@ -480,7 +481,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     try {
       const queuedResponse = await fetch('/api/jobs/demo', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ simulate_retry: simulateRetry, simulate_permanent_failure: simulatePermanentFailure }),
+        body: JSON.stringify({ simulate_retry: simulateRetry, simulate_permanent_failure: simulatePermanentFailure,
+          simulate_slow: simulateSlow }),
       });
       const queued = await queuedResponse.json() as { job_id?: string; job_access_token?: string; detail?: string };
       if (!queuedResponse.ok || !queued.job_id || !queued.job_access_token) {
@@ -763,8 +765,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <span className="terrain-worker-health-dot" />
               <div><b>Worker {workerHealth.status}</b>
                 <small>{workerHealth.status === 'offline'
-                  ? 'Queued work will wait until a worker reconnects.'
-                  : `${workerHealth.online_workers} online · ${workerHealth.active_jobs} active`}</small>
+                  ? `${workerHealth.live_processes ? 'Worker cannot reach RabbitMQ.' : 'No worker heartbeat.'} Queued work will wait.`
+                  : `${workerHealth.online_workers} consuming · ${workerHealth.active_jobs} active`}</small>
               </div>
             </div>
             <p className="terrain-panel-hint">Safe queue checks only. They do not change DEMs or operational records.</p>
@@ -772,6 +774,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <Button variant="outline" disabled={workerBusy} onClick={() => void runQueueDemo(false)}>Run queue check</Button>
               <Button variant="ghost" disabled={workerBusy} onClick={() => void runQueueDemo(true)}>Test retry</Button>
               <Button variant="ghost" disabled={workerBusy} onClick={() => void runQueueDemo(false, true)}>Test dead letter</Button>
+              <Button variant="ghost" disabled={workerBusy} onClick={() => void runQueueDemo(false, false, true)}>Test cancellation</Button>
             </div>
             {workerJob && <div className={`terrain-worker-status ${workerJob.status}`} aria-live="polite">
               <div><b>{workerJob.status.replaceAll('_', ' ')}</b><span>{workerJob.progress}%</span></div>

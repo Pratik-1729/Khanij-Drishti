@@ -1288,7 +1288,7 @@ input[type="range"] { accent-color:var(--primary); }
 .terrain-worker-section { border-top:1px solid var(--border); }
 .terrain-worker-actions { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
 .terrain-worker-actions .ui-button { min-height:34px; padding:0 7px; font-size:9px; }
-.terrain-worker-actions .ui-button:nth-child(3) { grid-column:1 / -1; }
+.terrain-worker-actions .ui-button:nth-child(3),.terrain-worker-actions .ui-button:nth-child(4) { grid-column:1 / -1; }
 .terrain-worker-status { display:grid; gap:5px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
 .terrain-worker-status > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .terrain-worker-status b { color:var(--foreground); font-size:9px; text-transform:capitalize; }

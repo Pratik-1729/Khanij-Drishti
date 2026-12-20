@@ -1,6 +1,6 @@
 # KhanijDrishti — End-to-End Implementation Plan
 
-**Status:** Phase 3 implementation in progress (Phase 2 confirmed complete)
+**Status:** Phase 3 implementation complete; live Compose verification pending (Phase 2 confirmed complete)
 **Plan date:** 19 December 2026  
 **Scope:** Complete, reviewable officer workflow from loaded test data and geospatial uploads through change review, 3D terrain comparison, permit checks and case preparation.
 
@@ -378,17 +378,18 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 - Validation: 22 API tests pass, frontend production build passes, async API routes import, Compose YAML parses with worker MinIO credentials present, and `git diff --check` passes.
 - The user supplied live Compose logs and a screenshot verifying an actual queued comparison: `/terrain/analyze` returned 202, the capability-protected job endpoint progressed to complete, the worker logged “Terrain comparison completed,” and `/jobs/{id}/result` returned 200 with a ~3.1 MB grid payload. This verifies upload → RabbitMQ → worker → MinIO result retrieval in their environment. The Nginx temporary-file buffering warning is expected for a multipart upload and did not prevent processing.
 - Added a harmless permanent-failure option to the demo worker, a Terrain Analysis **Test dead letter** control, and unit coverage for duplicate-delivery acknowledgement and final-attempt dead-letter routing. Worker claims now reclaim jobs with stale 60-second heartbeats, refresh heartbeats every 10 seconds during long tasks, and defer fresh in-flight redeliveries rather than acknowledging away the only recoverable copy. Retry/dead-letter publish failures return the original delivery to the queue with a short backoff.
-- Extended the real queue path to single-DEM mesh generation as well as two-surface comparison; both run in the worker and return private MinIO results after capability-protected polling. Local verification: 34 API tests and frontend production build pass; async route imports and `git diff --check` pass.
+- Extended the real queue path to single-DEM mesh generation as well as two-surface comparison; both run in the worker and return private MinIO results after capability-protected polling. Local verification: 35 API tests and frontend production build pass; async route imports, Compose YAML parsing, and `git diff --check` pass.
 - User-provided Compose logs now verify permanent demo failure reaches its terminal failed state after worker attempts, and single DEM mesh follows 202 enqueue → worker completion → 200 result retrieval (~2.19 MB). RabbitMQ accepted/authenticated the publish. Nginx request/response temporary-file buffering warnings occurred for multi-megabyte bodies but did not fail either flow.
 - Added capability-protected manual retry for terminal failed jobs, with atomic state reset, queue republish, and a **Retry failed job** UI action. A retried terrain task restores its result view on completion; a demo job reruns with the same simulation parameters. Local route tests cover queued retry, non-failed conflict, and broker-outage response.
-- Added worker heartbeat persistence and a status API/UI indicator for online workers and active jobs. The status becomes offline when no heartbeat has arrived within 30 seconds, allowing a stopped worker to be distinguished from a merely queued job.
-- Added capability-protected cancellation: queued jobs cancel immediately; active workers honor the request at safe boundaries before/after raster processing and suppress derived-result publication. Cancellation state is persisted and surfaced in job status.
+- Added worker heartbeat persistence and a status API/UI indicator for worker processes and active jobs. The status now distinguishes a live process from an active RabbitMQ consumer and becomes offline for either stale heartbeats or broker disconnects, giving clearer outage messaging.
+- Added capability-protected cancellation and cooperative execution deadlines: queued jobs cancel immediately; active workers honor cancellation/timeout at safe boundaries before/after raster processing and suppress derived-result publication. Cancellation state and per-attempt deadlines are persisted and surfaced in job status.
+- Added a slow-demo cancellation control so Compose testing can reliably exercise an active cancellation. Added `docs/phase3-verification.md` with one end-to-end checklist for retry/dead-letter, cancellation, both terrain paths, API/worker restart, duplicate delivery, and broker outages.
 
 - The user supplied Compose logs confirming live broker authentication, `/jobs/demo` accepted, a normal job completed, and the simulated first-attempt failure was retried and completed on the next attempt. This verifies basic queue → worker → status UI flow and transient retry in the user's Compose environment.
 
-**Remaining for Phase 3:** validate both queued terrain tasks and the permanent-failure/dead-letter demo in Compose, including API restart with queued work, retry after a worker interruption, duplicate delivery/result idempotency, and broker/worker outage messaging. Cancellation/timeouts and full worker health/monitoring remain open.
+**Phase 3 implementation status:** complete. Live Compose acceptance remains with the user because this sandbox has no Docker daemon. Run `docs/phase3-verification.md` to validate queued mesh/compare, automatic and manual retry, dead lettering, cancellation/timeouts, API/worker restart recovery, duplicate delivery idempotency, and RabbitMQ outage indicators.
 
-**Exit:** queued jobs survive API restart, failures are visible/retryable, duplicates do not create duplicate derived assets.
+**Exit acceptance:** queued jobs survive API restart, failures are visible/retryable, cancellation and execution deadlines are reported, workers/broker outages are visible, and duplicate deliveries do not create duplicate derived assets.
 
 ### Phase 4 — DEM auto-reprojection and mesh-only vertical slice
 

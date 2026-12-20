@@ -22,6 +22,12 @@ from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("khanijdrishti.worker")
 WORKER_NAME = os.environ.get("WORKER_NAME", socket.gethostname())
+JOB_TIMEOUT_SECONDS = max(60, int(os.environ.get("JOB_TIMEOUT_SECONDS", "900")))
+DEMO_TIMEOUT_SECONDS = max(10, int(os.environ.get("DEMO_TIMEOUT_SECONDS", "90")))
+
+
+class JobTimedOut(Exception):
+    """Raised when a job exceeds its configured cooperative execution deadline."""
 
 
 class JobCancelled(Exception):
@@ -30,6 +36,13 @@ class JobCancelled(Exception):
 
 _worker_state_lock = threading.Lock()
 _current_job_id: str | None = None
+_broker_connected = False
+
+
+def _set_broker_connected(connected: bool) -> None:
+    global _broker_connected
+    with _worker_state_lock:
+        _broker_connected = connected
 
 
 def _set_current_job(job_id: str | None) -> None:
@@ -41,13 +54,16 @@ def _set_current_job(job_id: str | None) -> None:
 def record_worker_heartbeat(status: str = "online") -> None:
     with _worker_state_lock:
         current_job = _current_job_id
+        broker_connected = _broker_connected
     with pool.connection() as conn, conn.cursor() as cur:
         cur.execute(
-            """INSERT INTO worker_heartbeats (worker_name, status, current_job_id, started_at, last_seen_at)
-               VALUES (%s,%s,%s,now(),now())
+            """INSERT INTO worker_heartbeats
+                 (worker_name, status, current_job_id, broker_connected, started_at, last_seen_at)
+               VALUES (%s,%s,%s,%s,now(),now())
                ON CONFLICT (worker_name) DO UPDATE SET status=EXCLUDED.status,
-                 current_job_id=EXCLUDED.current_job_id, last_seen_at=now()""",
-            (WORKER_NAME, status, uuid.UUID(current_job) if current_job else None),
+                 current_job_id=EXCLUDED.current_job_id, broker_connected=EXCLUDED.broker_connected,
+                 last_seen_at=now()""",
+            (WORKER_NAME, status, uuid.UUID(current_job) if current_job else None, broker_connected),
         )
 
 
@@ -65,12 +81,14 @@ def claim_job(job_id: str, job_type: str) -> dict | None:
         cur.execute(
             """UPDATE processing_jobs SET status='validating', progress=10,
                    attempt_count=attempt_count+1, worker_name=%s,
-                   last_heartbeat_at=now(), updated_at=now()
+                   last_heartbeat_at=now(), execution_deadline_at=now() + (%s * interval '1 second'),
+                   updated_at=now()
                WHERE job_id=%s AND job_type=%s
                  AND (status='queued' OR (status IN ('validating','processing')
                       AND COALESCE(last_heartbeat_at, updated_at) < now() - interval '60 seconds'))
                RETURNING attempt_count, max_attempts, parameters""",
-            (WORKER_NAME, uuid.UUID(job_id), job_type),
+            (WORKER_NAME, DEMO_TIMEOUT_SECONDS if job_type == "demo.noop" else JOB_TIMEOUT_SECONDS,
+             uuid.UUID(job_id), job_type),
         )
         return cur.fetchone()
 
@@ -82,17 +100,23 @@ def get_job_state(job_id: str) -> str | None:
         return row["status"] if row else None
 
 
-def cancellation_requested(job_id: str) -> bool:
+def get_job_control_state(job_id: str) -> dict | None:
     with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT cancel_requested_at IS NOT NULL AS requested FROM processing_jobs WHERE job_id=%s",
-                    (uuid.UUID(job_id),))
-        row = cur.fetchone()
-        return bool(row and row["requested"])
+        cur.execute(
+            """SELECT cancel_requested_at IS NOT NULL AS requested,
+                      execution_deadline_at <= now() AS timed_out
+               FROM processing_jobs WHERE job_id=%s""", (uuid.UUID(job_id),))
+        return cur.fetchone()
 
 
 def check_cancelled(job_id: str) -> None:
-    if cancellation_requested(job_id):
+    state = get_job_control_state(job_id)
+    if not state:
+        raise RuntimeError("The job record disappeared during processing.")
+    if state["requested"]:
         raise JobCancelled("Job cancelled by requester.")
+    if state["timed_out"]:
+        raise JobTimedOut("The job exceeded its configured execution time limit.")
 
 
 def touch_heartbeat(job_id: str) -> None:
@@ -126,8 +150,8 @@ def retry_job(job_id: str, error: str) -> None:
     with pool.connection() as conn, conn.cursor() as cur:
         cur.execute(
             """UPDATE processing_jobs SET status='queued', progress=5,
-                   error_code='worker_retry', error_message=%s,
-                   last_heartbeat_at=now(), updated_at=now()
+                   error_code='worker_retry', error_message=%s, cancel_requested_at=NULL,
+                   execution_deadline_at=NULL, last_heartbeat_at=now(), updated_at=now()
                WHERE job_id=%s AND status IN ('validating','processing')""",
             (error[:1000], uuid.UUID(job_id)),
         )
@@ -206,12 +230,18 @@ def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
         raise RuntimeError("Simulated permanent failure; all configured attempts will fail and the job will be dead-lettered.")
     if parameters.get("simulate_retry") and attempt == 1:
         raise RuntimeError("Simulated transient failure; the durable retry path will run this job again.")
-    update_progress(envelope.job_id, 55)
-    time.sleep(0.35)
-    check_cancelled(envelope.job_id)
-    update_progress(envelope.job_id, 85)
-    time.sleep(0.35)
-    check_cancelled(envelope.job_id)
+    if parameters.get("simulate_slow"):
+        for step in range(1, 13):
+            time.sleep(1)
+            check_cancelled(envelope.job_id)
+            update_progress(envelope.job_id, 30 + step * 4)
+    else:
+        update_progress(envelope.job_id, 55)
+        time.sleep(0.35)
+        check_cancelled(envelope.job_id)
+        update_progress(envelope.job_id, 85)
+        time.sleep(0.35)
+        check_cancelled(envelope.job_id)
     assets.finish_job(UUID(envelope.job_id), "complete", 100, {
         "worker": WORKER_NAME,
         "message": "Demo job completed. No source assets or operational records were changed.",
@@ -310,8 +340,11 @@ def on_message(channel, method, properties, body: bytes) -> None:
                 time.sleep(2)
                 channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
                 return
-            assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "max_attempts_exceeded",
-                              "The job failed after all retry attempts.")
+            if isinstance(exc, JobTimedOut):
+                assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "job_timeout", str(exc))
+            else:
+                assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "max_attempts_exceeded",
+                                  "The job failed after all retry attempts.")
             channel.basic_ack(delivery_tag=method.delivery_tag)
     finally:
         heartbeat_stop.set()
@@ -336,15 +369,23 @@ def consume_forever() -> None:
             channel.confirm_delivery()
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=MAIN_QUEUE, on_message_callback=on_message, auto_ack=False)
+            _set_broker_connected(True)
+            record_worker_heartbeat()
             logger.info("Worker consuming", extra={"queue": MAIN_QUEUE, "worker": WORKER_NAME})
             channel.start_consuming()
         except KeyboardInterrupt:
             logger.info("Worker shutdown requested")
             return
         except Exception:
+            _set_broker_connected(False)
+            try:
+                record_worker_heartbeat()
+            except Exception:
+                logger.exception("Could not persist broker disconnect state")
             logger.exception("Worker connection or consumer failed; reconnecting in 3 seconds")
             time.sleep(3)
         finally:
+            _set_broker_connected(False)
             if connection and connection.is_open:
                 connection.close()
 

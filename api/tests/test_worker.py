@@ -27,11 +27,17 @@ class FakeChannel:
 
 
 class WorkerHandlingTests(unittest.TestCase):
-    @patch("api.app.worker.cancellation_requested", return_value=True)
-    def test_cooperative_cancel_raises_worker_signal(self, cancelled):
+    @patch("api.app.worker.get_job_control_state", return_value={"requested": True, "timed_out": False})
+    def test_cooperative_cancel_raises_worker_signal(self, control_state):
         with self.assertRaises(worker.JobCancelled):
             worker.check_cancelled(str(uuid4()))
-        cancelled.assert_called_once()
+        control_state.assert_called_once()
+
+    @patch("api.app.worker.get_job_control_state", return_value={"requested": False, "timed_out": True})
+    def test_execution_deadline_raises_timeout_signal(self, control_state):
+        with self.assertRaises(worker.JobTimedOut):
+            worker.check_cancelled(str(uuid4()))
+        control_state.assert_called_once()
 
     def setUp(self):
         self.job_id = uuid4()
@@ -72,7 +78,7 @@ class WorkerHandlingTests(unittest.TestCase):
             "parameters": {"simulate_permanent_failure": True},
         }
         with patch("api.app.worker.time.sleep"), patch("api.app.worker.record_worker_heartbeat"), \
-             patch("api.app.worker.cancellation_requested", return_value=False):
+             patch("api.app.worker.get_job_control_state", return_value={"requested": False, "timed_out": False}):
             worker.on_message(self.channel, self.method, self.message, self.body)
 
         self.assertEqual(len(self.channel.published), 1)
