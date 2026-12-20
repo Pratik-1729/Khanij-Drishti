@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
 import { LocateFixed, Minus, Plus, Rotate3D } from 'lucide-react';
 import { Button } from './ui/Button';
-import { createGlobalTerrainProvider, createSatelliteImageryProvider } from '../mapProviders';
+import { createGlobalTerrainProvider, createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson';
 import { fileUrl, type AlertProps, type AoiProps, type Layer, type PermitProps } from '../api';
@@ -30,22 +30,9 @@ interface Props {
 const INDIA: [number, number, number, number] = [68, 7, 97.5, 35.5];
 
 function baseProvider(base: Basemap, theme: MapTheme, onError?: () => void) {
-  if (base === 'satellite') return createSatelliteImageryProvider(onError);
-  return new Cesium.UrlTemplateImageryProvider({
-    url: theme === 'dark'
-      ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    credit: 'Basemap © Esri',
-    maximumLevel: 19,
-  });
-}
-
-function darkReferenceProvider() {
-  return new Cesium.UrlTemplateImageryProvider({
-    url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-    credit: 'Labels © Esri',
-    maximumLevel: 19,
-  });
+  return base === 'satellite'
+    ? createSatelliteImageryProvider(onError)
+    : createThemeImageryProvider(theme, onError);
 }
 
 function removeEntities(viewer: Cesium.Viewer, prefixes: string[]) {
@@ -57,7 +44,6 @@ export function MapView(p: Props) {
   const container = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const imageryRef = useRef<Cesium.ImageryLayer | null>(null);
-  const darkReferenceRef = useRef<Cesium.ImageryLayer | null>(null);
   const selectedImageryRef = useRef<Cesium.ImageryLayer | null>(null);
   const handlers = useRef(p);
   handlers.current = p;
@@ -107,9 +93,6 @@ export function MapView(p: Props) {
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
     imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme, onTileError));
-    if (handlers.current.basemap === 'theme' && handlers.current.theme === 'dark') {
-      darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
-    }
 
     const resizeObserver = new ResizeObserver(() => viewer.resize());
     resizeObserver.observe(container.current);
@@ -128,7 +111,6 @@ export function MapView(p: Props) {
       if (!viewer.isDestroyed()) viewer.destroy();
       viewerRef.current = null;
       imageryRef.current = null;
-      darkReferenceRef.current = null;
       selectedImageryRef.current = null;
     };
   }, [p.onMapError]);
@@ -137,8 +119,6 @@ export function MapView(p: Props) {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     if (imageryRef.current) viewer.imageryLayers.remove(imageryRef.current, true);
-    if (darkReferenceRef.current) viewer.imageryLayers.remove(darkReferenceRef.current, true);
-    darkReferenceRef.current = null;
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme, () => {
@@ -147,9 +127,6 @@ export function MapView(p: Props) {
       lastError.current = now;
       p.onMapError('Map imagery is unavailable. Map overlays remain usable; check the network or switch basemaps.');
     }));
-    if (p.basemap === 'theme' && p.theme === 'dark') {
-      darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
-    }
   }, [p.basemap, p.theme, p.onMapError]);
 
   useEffect(() => {

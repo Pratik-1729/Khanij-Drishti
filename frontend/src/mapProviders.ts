@@ -7,6 +7,19 @@ export const ARCGIS_KEY_CONFIGURED = Boolean(arcgisKey);
 export const ESRI_IMAGERY_CREDIT = 'Powered by Esri · Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 export const OPEN_IMAGERY_CREDIT = 'Sentinel-2 cloudless · © EOX IT Services GmbH';
 
+/** Key-free street basemaps; the dark CARTO tiles include labels and attribution. */
+export function createThemeImageryProvider(theme: 'light' | 'dark', onError?: () => void) {
+  const provider = new Cesium.UrlTemplateImageryProvider({
+    url: theme === 'dark'
+      ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
+      : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    credit: theme === 'dark' ? '© OpenStreetMap contributors © CARTO' : '© OpenStreetMap contributors',
+    maximumLevel: 19,
+  });
+  if (onError) provider.errorEvent.addEventListener(onError);
+  return provider;
+}
+
 /** Prefer keyed ArcGIS imagery when configured; otherwise use open global Sentinel-2 coverage. */
 export function createSatelliteImageryProvider(onError?: () => void) {
   const provider = arcgisKey
