@@ -1,8 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { useI18n } from '../i18n';
+import { Compass, Download, Layers3, Mountain, RotateCcw, X } from 'lucide-react';
 import { Button } from './ui/Button';
+import { Popover } from './ui/Popover';
 import { Slider } from './ui/Slider';
 import { Switch } from './ui/Switch';
 import type { SurfaceMode, TerrainAnalysis } from './TerrainWorkbench';
@@ -19,15 +21,23 @@ interface Props {
   theme: MapTheme;
   showDem: boolean;
   isDemo: boolean;
+  analysisMode: 'pair' | 'single';
   onBasemapChange: (base: BaseLayer) => void;
   onShowDemChange: (show: boolean) => void;
   onOpacityChange: (opacity: number) => void;
+  onModeChange: (mode: SurfaceMode) => void;
+  onExaggerationChange: (value: number) => void;
+  onOpenTaskDialog: (mode: 'pair' | 'single') => void;
+  onExportMesh: () => void;
+  onExportAnalysis: () => void;
+  onRestoreDemo: () => void;
   onMapError: (message: string) => void;
 }
 
 const CUT = ['#e5cf55', '#eda844', '#e7763d', '#c83d37'];
 const FILL = ['#2367a5', '#318db8', '#4db6cb', '#94e5e6'];
 const ELEVATION = ['#426d5b', '#648664', '#89976b', '#b3a66c', '#d0bb83', '#e4d8b8'];
+const modeLabels: Record<SurfaceMode, string> = { change: 'Change heatmap', after: 'After DEM', before: 'Before DEM' };
 
 function elevationSamples(analysis: TerrainAnalysis, mode: SurfaceMode) {
   const source = mode === 'before' ? analysis.grid.before_elevation_m : analysis.grid.elevation_m;
@@ -190,11 +200,13 @@ function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) 
   return provider;
 }
 
-export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo,
-  onBasemapChange, onShowDemChange, onOpacityChange, onMapError }: Props) {
+export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, analysisMode,
+  onBasemapChange, onShowDemChange, onOpacityChange, onModeChange, onExaggerationChange, onOpenTaskDialog,
+  onExportMesh, onExportAnalysis, onRestoreDemo, onMapError }: Props) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
+  const [openTool, setOpenTool] = useState<'analysis' | 'map' | 'view' | 'export' | null>(null);
   const propsRef = useRef({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError });
   propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
   const meshRef = useRef<Cesium.Primitive | null>(null);
@@ -353,19 +365,52 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       onMouseMove={(event) => event.stopPropagation()} onMouseUp={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()} onTouchMove={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
-      <div className="map-control-label">{t('basemap')}</div>
-      <div className="base-switch" role="group" aria-label={t('basemap')}>
-        <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} className={baseLayer === 'theme' ? 'active' : ''} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_theme')}</Button>
-        <Button variant={baseLayer === 'satellite' ? 'primary' : 'outline'} className={baseLayer === 'satellite' ? 'active' : ''} aria-pressed={baseLayer === 'satellite'} onClick={() => onBasemapChange('satellite')}>{t('basemap_satellite')}</Button>
+      <div className="terrain-map-toolbar" role="toolbar" aria-label="Terrain map tools">
+        <Popover.Root open={openTool === 'analysis'} onOpenChange={(open) => setOpenTool(open ? 'analysis' : null)}>
+          <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label="Terrain analysis" title="Terrain analysis"><Mountain size={18} /></Button></Popover.Trigger>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+            <div className="terrain-popover-heading">Terrain analysis</div>
+            <Button variant="primary" onClick={() => { setOpenTool(null); onOpenTaskDialog('pair'); }}>Compare pair</Button>
+            <Button variant="outline" onClick={() => { setOpenTool(null); onOpenTaskDialog('single'); }}>Build one mesh</Button>
+            <div className="terrain-popover-separator" />
+            <div className="terrain-popover-label">Surface</div>
+            <div className="terrain-mode-options" role="group" aria-label="Surface view">
+              {(['change', 'after', 'before'] as SurfaceMode[]).map((value) => <Button key={value} variant={mode === value ? 'primary' : 'outline'} aria-pressed={mode === value} disabled={!analysis || (analysisMode === 'single' && value !== 'after')} onClick={() => onModeChange(value)}>{modeLabels[value]}</Button>)}
+            </div>
+            <label className="terrain-exaggeration"><span>Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b></span><Slider aria-label="Vertical exaggeration" min={0.5} max={3} step={0.1} value={[exaggeration]} onValueChange={(value) => onExaggerationChange(value[0])} /></label>
+          </Popover.Content></Popover.Portal>
+        </Popover.Root>
+        <Popover.Root open={openTool === 'map'} onOpenChange={(open) => setOpenTool(open ? 'map' : null)}>
+          <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label={t('basemap')} title={t('basemap')}><Layers3 size={18} /></Button></Popover.Trigger>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+            <div className="terrain-popover-heading">{t('basemap')}</div>
+            <div className="terrain-popover-actions" role="group" aria-label={t('basemap')}>
+              <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_theme')}</Button>
+              <Button variant={baseLayer === 'satellite' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'satellite'} onClick={() => onBasemapChange('satellite')}>{t('basemap_satellite')}</Button>
+            </div>
+            <span className="map-theme-note">{t('map_theme_follows_app')}</span>
+            <div className="map-toggle"><span>{t('analysis_mesh_overlay')}</span><Switch checked={showDem} onCheckedChange={onShowDemChange} aria-label={t('analysis_mesh_overlay')} /></div>
+          </Popover.Content></Popover.Portal>
+        </Popover.Root>
+        <Popover.Root open={openTool === 'view'} onOpenChange={(open) => setOpenTool(open ? 'view' : null)}>
+          <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label="View controls" title="View controls"><Compass size={18} /></Button></Popover.Trigger>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+            <div className="terrain-popover-heading">View controls</div>
+            <div className="pitch-switch"><Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button><Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button></div>
+            <label className="map-opacity"><span>{t('mesh_opacity')}</span><Slider aria-label={t('mesh_opacity')} min={0.25} max={1} step={0.05} value={[opacity]} onValueChange={(value) => onOpacityChange(value[0])} /></label>
+          </Popover.Content></Popover.Portal>
+        </Popover.Root>
+        <Popover.Root open={openTool === 'export'} onOpenChange={(open) => setOpenTool(open ? 'export' : null)}>
+          <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label="Export and reset" title="Export and reset"><Download size={18} /></Button></Popover.Trigger>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+            <div className="terrain-popover-heading">Export &amp; workspace</div>
+            <Button variant="outline" disabled={!analysis} onClick={onExportMesh}>Export terrain mesh (.glb)</Button>
+            <Button variant="outline" disabled={!analysis} onClick={onExportAnalysis}>Export analysis (.json)</Button>
+            {isDemo && <Button variant="outline" onClick={onRestoreDemo}><RotateCcw size={15} /> Restore illustrative demo</Button>}
+            <Popover.Close asChild><Button variant="outline"><X size={15} /> Close</Button></Popover.Close>
+          </Popover.Content></Popover.Portal>
+        </Popover.Root>
       </div>
-      <span className="map-theme-note">{t('map_theme_follows_app')}</span>
-      <div className="map-toggle"><span>{t('analysis_mesh_overlay')}</span><Switch checked={showDem} onCheckedChange={onShowDemChange} aria-label={t('analysis_mesh_overlay')} /></div>
-      <div className="pitch-switch">
-        <Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button>
-        <Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button>
-      </div>
-      <label className="map-opacity"><span>{t('mesh_opacity')}</span><Slider aria-label={t('mesh_opacity')} min={0.25} max={1} step={0.05} value={[opacity]} onValueChange={(value) => onOpacityChange(value[0])} /></label>
-      <span className="map-terrain-source">{analysis ? t('local_relief_active') : t('local_relief_after_upload')}</span>
     </div>
     {isDemo && <span className="map-demo-tag">Illustrative synthetic DEM</span>}
   </div>;
