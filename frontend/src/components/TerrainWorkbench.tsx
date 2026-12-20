@@ -9,7 +9,7 @@ import { Switch } from './ui/Switch';
 import { downloadTerrainGlb } from './terrainExport';
 
 
-export type SurfaceMode = 'change' | 'after' | 'before';
+export type SurfaceMode = 'change' | 'after' | 'before' | 'slope' | 'hillshade';
 
 export interface TerrainGrid {
   width: number;
@@ -712,7 +712,11 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           <div className="scene-wrap map-scene-wrap">
             <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
               baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo} hasPair={analysisMode === 'pair'}
-              focusCoordinate={regionFocus} onBasemapChange={setBaseLayer} onMapError={setMapError} />
+              focusCoordinate={regionFocus} candidateRegions={candidateRegions} filteredRegions={filteredRegions}
+              matchingRegionCount={matchingRegions.length} minRegionAreaHa={minRegionAreaHa} minRegionExcessDepth={minRegionExcessDepth}
+              onMinRegionAreaChange={setMinRegionAreaHa} onMinRegionDepthChange={(value) => setMinRegionExcessDepth(Math.max(0, value))}
+              onFocusRegion={focusRegion} onModeChange={setMode}
+              onBasemapChange={setBaseLayer} onMapError={setMapError} />
             {!analysis && <div className="terrain-empty-state empty-overlay">
               <span className="empty-state-icon"><FileUp size={20} /></span>
               <strong>No terrain loaded</strong>
@@ -761,23 +765,11 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <Button variant={analysisMode === 'pair' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'pair'} onClick={() => openTaskDialog('pair')}>Compare two DEMs</Button>
               <Button variant={analysisMode === 'single' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'single'} onClick={() => openTaskDialog('single')}>Single DEM mesh</Button>
             </div>
-            <p className="terrain-panel-hint">Compare two survey dates, or build a preview from one elevation file.</p>
-          </section>
-
-          <section className="terrain-panel-section">
-            <div className="terrain-panel-section-title"><span>02</span><b>Surface view</b></div>
-            <div className="terrain-panel-surface" role="group" aria-label="Surface view">
-              {(['change', 'after', 'before'] as SurfaceMode[]).map((value) => <Button key={value}
-                variant={mode === value ? 'primary' : 'outline'} aria-pressed={mode === value}
-                disabled={!analysis || (analysisMode === 'single' && value !== 'after')}
-                aria-label={value === 'change' ? 'Show change heatmap' : value === 'after' ? 'Show after DEM' : 'Show before DEM'}
-                onClick={() => setMode(value)}>{value === 'change' ? 'Change' : value === 'after' ? 'After' : 'Before'}</Button>)}
-            </div>
-            <p className="terrain-panel-hint">{analysisMode === 'single' ? 'Single-surface tasks show the processed DEM.' : 'Compare cut/fill change or inspect either survey independently.'}</p>
+            <p className="terrain-panel-hint">Compare two survey dates, or build a preview from one elevation file. Surface styles and candidate regions open from their map-toolbar buttons.</p>
           </section>
 
           <section className="terrain-panel-section terrain-panel-adjustments">
-            <div className="terrain-panel-section-title"><span>03</span><b>Display adjustments</b></div>
+            <div className="terrain-panel-section-title"><span>02</span><b>Display adjustments</b></div>
             <label className="terrain-panel-slider"><span>Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b></span>
               <Slider aria-label="Vertical exaggeration" min={0.5} max={3} step={0.1} value={[exaggeration]} disabled={!analysis}
                 onValueChange={(value) => setExaggeration(value[0])} />
@@ -792,7 +784,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           </section>
 
           <section className="terrain-panel-section">
-            <div className="terrain-panel-section-title"><span>04</span><b>Analysis results</b><BarChart3 size={15} /></div>
+            <div className="terrain-panel-section-title"><span>03</span><b>Analysis results</b><BarChart3 size={15} /></div>
             <div className="terrain-panel-metrics">
               <article><span>Potential removed</span><strong>{analysis && !metricsUnavailable ? formatMetric(analysis.metrics.potential_removed_m3) : '—'}{analysis && !metricsUnavailable && <small>m³</small>}</strong><em>{metricsUnavailable ? 'Requires DEM pair' : 'Preliminary raster sum'}</em></article>
               <article><span>Changed footprint</span><strong>{analysis && !metricsUnavailable ? <>{changedHa.toFixed(2)}<small>ha</small></> : '—'}</strong><em>Above threshold</em></article>
@@ -810,39 +802,10 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               {analysis.quality?.common_valid_fraction !== undefined && <div><b>Common valid overlap</b><span>{analysis.quality.common_valid_fraction.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 })} · {analysis.quality.common_valid_cells?.toLocaleString()} of {analysis.quality.common_grid_cells?.toLocaleString()} cells</span></div>}
               {analysis.quality?.volume_interpretation.reasons.map((reason) => <p key={reason}>{reason}</p>)}
             </details>}
-            {analysis && !isDemo && analysisMode === 'pair' && analysis.regions && <details className="terrain-region-finder">
-              <summary>Candidate cut/fill zones · {candidateRegions.length} detected</summary>
-              <p>8-connected clusters on the compact preview grid; nearby features may merge. Candidates are not surveyed boundaries.</p>
-              <div className="terrain-region-filters">
-                <label>Minimum area
-                  <select value={minRegionAreaHa} onChange={(event) => setMinRegionAreaHa(Number(event.target.value))}>
-                    <option value={0}>No minimum</option><option value={0.01}>0.01 ha</option><option value={0.05}>0.05 ha</option>
-                    <option value={0.1}>0.10 ha</option><option value={0.5}>0.50 ha</option><option value={1}>1.00 ha</option>
-                  </select>
-                </label>
-                <label>Min excess depth
-                  <span><input type="number" min="0" max="10" step="0.05" value={minRegionExcessDepth}
-                    onChange={(event) => setMinRegionExcessDepth(Math.max(0, Number(event.target.value) || 0))} />
-                    {analysis.quality?.vertical_reference_verified ? 'm' : 'source units'}</span>
-                </label>
-              </div>
-              {filteredRegions.length > 0 ? <ol className="terrain-region-list">
-                {filteredRegions.map((region) => <li key={region.id} className={region.kind}>
-                  <div className="terrain-region-head"><b>{region.kind === 'cut' ? 'Potential cut' : 'Potential fill'} · {region.id.slice(-3)}</b>
-                    <span>{(region.area_m2 / 10000).toFixed(2)} ha</span></div>
-                  <div className="terrain-region-stats"><span>Volume* <b>{formatMetric(region.volume_m3)} m³</b></span>
-                    <span>Mean / max excess <b>{region.mean_excess_depth.toFixed(2)} / {region.max_excess_depth.toFixed(2)}</b></span></div>
-                  <div className="terrain-region-head"><small>{region.center.latitude.toFixed(4)}° N, {region.center.longitude.toFixed(4)}° E</small>
-                    <Button variant="outline" onClick={() => focusRegion(region)}>Focus</Button></div>
-                </li>)}
-              </ol> : <p className="terrain-region-empty">No zones meet these filters.</p>}
-              <small className="terrain-region-caveat">*Volume uses threshold-adjusted raster values and assumed metres. Confirm units, datum and co-registration; this is a preliminary screening result.</small>
-              {matchingRegions.length > filteredRegions.length && <small className="terrain-region-caveat">Showing the top {filteredRegions.length} of {matchingRegions.length} matching zones by volume.</small>}
-            </details>}
           </section>
 
           <section className="terrain-panel-section terrain-panel-export">
-            <div className="terrain-panel-section-title"><span>05</span><b>Outputs</b></div>
+            <div className="terrain-panel-section-title"><span>04</span><b>Outputs</b></div>
             <div className="terrain-panel-export-actions">
               <Button variant="outline" disabled={!analysis} onClick={exportMesh}><Download size={14} /> Export GLB</Button>
               <Button variant="outline" disabled={!analysis} onClick={exportAnalysis}><Download size={14} /> Export JSON</Button>
@@ -851,7 +814,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           </section>
 
           <section className="terrain-panel-section terrain-worker-section">
-            <div className="terrain-panel-section-title"><span>06</span><b>Background worker</b></div>
+            <div className="terrain-panel-section-title"><span>05</span><b>Background worker</b></div>
             <div className={`terrain-worker-health ${workerHealth.status}`} role="status">
               <span className="terrain-worker-health-dot" />
               <div><b>Worker {workerHealth.status}</b>

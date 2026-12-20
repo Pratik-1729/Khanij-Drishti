@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { useI18n } from '../i18n';
-import { Activity, Compass, Crosshair, Layers3, RotateCcw } from 'lucide-react';
+import { Activity, Compass, Crosshair, Layers3, MapPinned, Mountain, RotateCcw } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Popover } from './ui/Popover';
-import type { SurfaceMode, TerrainAnalysis } from './TerrainWorkbench';
+import type { SurfaceMode, TerrainAnalysis, TerrainRegion } from './TerrainWorkbench';
 import { createGlobalTerrainProvider, createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
 
 type BaseLayer = 'satellite' | 'theme';
@@ -22,6 +22,15 @@ interface Props {
   isDemo: boolean;
   hasPair: boolean;
   focusCoordinate: { longitude: number; latitude: number; height: number; key: number } | null;
+  candidateRegions: TerrainRegion[];
+  filteredRegions: TerrainRegion[];
+  matchingRegionCount: number;
+  minRegionAreaHa: number;
+  minRegionExcessDepth: number;
+  onMinRegionAreaChange: (value: number) => void;
+  onMinRegionDepthChange: (value: number) => void;
+  onFocusRegion: (region: TerrainRegion) => void;
+  onModeChange: (mode: SurfaceMode) => void;
   onBasemapChange: (base: BaseLayer) => void;
   onMapError: (message: string) => void;
 }
@@ -29,6 +38,47 @@ interface Props {
 const CUT = ['#e5cf55', '#eda844', '#e7763d', '#c83d37'];
 const FILL = ['#2367a5', '#318db8', '#4db6cb', '#94e5e6'];
 const ELEVATION = ['#426d5b', '#648664', '#89976b', '#b3a66c', '#d0bb83', '#e4d8b8'];
+const SLOPE_RAMP = ['#2c7bb6', '#abd9e9', '#ffffbf', '#fdae61', '#d7191c'];
+type TerrainDerivatives = { slope: (number | null)[][]; hillshade: (number | null)[][] };
+
+function deriveTerrain(analysis: TerrainAnalysis): TerrainDerivatives {
+  const { grid } = analysis;
+  const source = grid.elevation_m;
+  const dx = grid.bounds ? Math.max((grid.bounds[2] - grid.bounds[0]) / grid.width, 0.01) : 1;
+  const dy = grid.bounds ? Math.max((grid.bounds[3] - grid.bounds[1]) / grid.height, 0.01) : dx;
+  const slope: (number | null)[][] = Array.from({ length: grid.height }, () => Array(grid.width).fill(null));
+  const hillshade: (number | null)[][] = Array.from({ length: grid.height }, () => Array(grid.width).fill(null));
+  const sample = (row: number, col: number): number | null => {
+    const value = source[row]?.[col];
+    return value !== null && value !== undefined && Number.isFinite(value) ? value : null;
+  };
+  const gradient = (row: number, col: number, axis: 'x' | 'y'): number => {
+    const negative = axis === 'x' ? sample(row, col - 1) : sample(row - 1, col);
+    const positive = axis === 'x' ? sample(row, col + 1) : sample(row + 1, col);
+    const center = sample(row, col)!;
+    const spacing = axis === 'x' ? dx : dy;
+    if (negative !== null && positive !== null) return (positive - negative) / (2 * spacing);
+    if (positive !== null) return (positive - center) / spacing;
+    if (negative !== null) return (center - negative) / spacing;
+    return 0;
+  };
+  const altitude = Cesium.Math.toRadians(45), azimuth = Cesium.Math.toRadians(315);
+  for (let row = 0; row < grid.height; row += 1) {
+    for (let col = 0; col < grid.width; col += 1) {
+      const z = sample(row, col);
+      if (z === null) continue;
+      const eastGradient = gradient(row, col, 'x');
+      const southGradient = gradient(row, col, 'y');
+      const northGradient = -southGradient;
+      slope[row][col] = Cesium.Math.toDegrees(Math.atan(Math.hypot(eastGradient, northGradient)));
+      const normalLength = Math.sqrt(eastGradient ** 2 + northGradient ** 2 + 1);
+      const illumination = (-eastGradient * Math.cos(altitude) * Math.sin(azimuth)
+        - northGradient * Math.cos(altitude) * Math.cos(azimuth) + Math.sin(altitude)) / normalLength;
+      hillshade[row][col] = Math.max(0, Math.min(255, Math.round(illumination * 255)));
+    }
+  }
+  return { slope, hillshade };
+}
 
 function elevationSamples(analysis: TerrainAnalysis, mode: SurfaceMode) {
   const source = mode === 'before' ? analysis.grid.before_elevation_m : analysis.grid.elevation_m;
@@ -104,8 +154,18 @@ function elevationRampColor(value: number, min: number, max: number): string {
   return Cesium.Color.lerp(low, high, scaled - index, new Cesium.Color()).toCssColorString();
 }
 
-function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number, col: number, elevationMin: number, elevationMax: number): string {
+function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number, col: number,
+  elevationMin: number, elevationMax: number, derivatives: TerrainDerivatives | null): string {
   const { grid } = analysis;
+  if (mode === 'slope' && derivatives) {
+    const degrees = derivatives.slope[row]?.[col] ?? 0;
+    const index = Math.max(0, Math.min(SLOPE_RAMP.length - 1, Math.floor(degrees / 10)));
+    return SLOPE_RAMP[index];
+  }
+  if (mode === 'hillshade' && derivatives) {
+    const gray = Math.round(derivatives.hillshade[row]?.[col] ?? 0).toString(16).padStart(2, '0');
+    return `#${gray}${gray}${gray}`;
+  }
   if (mode === 'change') {
     const fill = grid.fill_m[row]?.[col] ?? 0;
     const cut = grid.removed_m[row]?.[col] ?? 0;
@@ -123,6 +183,7 @@ function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number
 function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: number, opacity: number) {
   const { grid } = analysis;
   const { source: surface, min: baseElevation, max: elevationMax } = elevationSamples(analysis, mode);
+  const derivatives = mode === 'slope' || mode === 'hillshade' ? deriveTerrain(analysis) : null;
   const vertexCache: (Cesium.Cartesian3 | null)[][] = Array.from({ length: grid.height }, () => Array(grid.width).fill(null));
   const getVertex = (row: number, col: number) => {
     const cached = vertexCache[row]?.[col];
@@ -144,7 +205,7 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
     for (let col = 0; col < grid.width - 1; col += 1) {
       const corners = [getVertex(row, col), getVertex(row, col + 1), getVertex(row + 1, col), getVertex(row + 1, col + 1)];
       if (corners.some((point) => point === null)) continue;
-      const colorHex = safeCellColor(analysis, mode, row, col, baseElevation, elevationMax);
+      const colorHex = safeCellColor(analysis, mode, row, col, baseElevation, elevationMax, derivatives);
       let batch = batches.get(colorHex);
       if (!batch) {
         const color = Cesium.Color.fromCssColorString(colorHex) ?? Cesium.Color.LIGHTGRAY;
@@ -198,12 +259,13 @@ function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) 
 }
 
 export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, hasPair, focusCoordinate,
-  onBasemapChange, onMapError }: Props) {
+  candidateRegions, filteredRegions, matchingRegionCount, minRegionAreaHa, minRegionExcessDepth,
+  onMinRegionAreaChange, onMinRegionDepthChange, onFocusRegion, onModeChange, onBasemapChange, onMapError }: Props) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const globalTerrainRef = useRef<Cesium.TerrainProvider | null>(null);
-  const [openTool, setOpenTool] = useState<'map' | 'view' | null>(null);
+  const [openTool, setOpenTool] = useState<'map' | 'view' | 'surface' | 'regions' | null>(null);
   const propsRef = useRef({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError });
   propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
   const meshRef = useRef<Cesium.Primitive | null>(null);
@@ -530,6 +592,62 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
             <div className="pitch-switch"><Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button><Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button></div>
           </Popover.Content></Popover.Portal>
         </Popover.Root>
+        <Popover.Root open={openTool === 'surface'} onOpenChange={(open) => setOpenTool(open ? 'surface' : null)}>
+          <Popover.Trigger asChild><Button className="terrain-tool-button" variant={openTool === 'surface' ? 'primary' : 'outline'}
+            disabled={!analysis} aria-label="Surface display tools" title="Surface display tools"><Mountain size={15} /></Button></Popover.Trigger>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover terrain-surface-popover" side="right" align="start" sideOffset={10}>
+            <div className="terrain-popover-heading">Surface display</div>
+            <p className="terrain-tool-card-description">Choose one visualization for the terrain mesh. Slope and hillshade use the After surface.</p>
+            <div className="terrain-tool-mode-grid">
+              {([{ mode: 'change', title: 'Cut / fill', description: 'Difference heatmap', disabled: !hasPair },
+                { mode: 'after', title: 'After DEM', description: 'Elevation colors', disabled: !analysis },
+                { mode: 'before', title: 'Before DEM', description: 'Earlier elevation', disabled: !hasPair },
+                { mode: 'slope', title: 'Slope', description: 'Apparent angle', disabled: !analysis },
+                { mode: 'hillshade', title: 'Hillshade', description: 'NW simulated light', disabled: !analysis}] as const).map((item) =>
+                <button type="button" key={item.mode} className={`terrain-tool-mode-card${mode === item.mode ? ' active' : ''}`}
+                  aria-pressed={mode === item.mode} disabled={item.disabled} onClick={() => {
+                    onModeChange(item.mode); setOpenTool(null);
+                  }}>
+                  <b>{item.title}</b><small>{item.description}</small>
+                </button>)}
+            </div>
+            {mode === 'slope' && <small className="terrain-region-caveat">Slope assumes compatible vertical and horizontal units; verify source metadata.</small>}
+          </Popover.Content></Popover.Portal>
+        </Popover.Root>
+        <Popover.Root open={openTool === 'regions'} onOpenChange={(open) => setOpenTool(open ? 'regions' : null)}>
+          <Popover.Trigger asChild><Button className="terrain-tool-button" variant={openTool === 'regions' ? 'primary' : 'outline'}
+            disabled={!analysis || !hasPair || !analysis.regions || isDemo} aria-label="Candidate cut and fill regions"
+            title="Candidate cut and fill regions"><MapPinned size={15} /></Button></Popover.Trigger>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover terrain-region-popover" side="right" align="start" sideOffset={10}>
+            <div className="terrain-popover-heading">Candidate regions · {candidateRegions.length} detected</div>
+            <p className="terrain-tool-card-description">8-connected clusters on the compact preview grid. Adjacent features may merge; candidates are not surveyed boundaries.</p>
+            <div className="terrain-region-filters">
+              <label>Minimum area
+                <select value={minRegionAreaHa} onChange={(event) => onMinRegionAreaChange(Number(event.target.value))}>
+                  <option value={0}>No minimum</option><option value={0.01}>0.01 ha</option><option value={0.05}>0.05 ha</option>
+                  <option value={0.1}>0.10 ha</option><option value={0.5}>0.50 ha</option><option value={1}>1.00 ha</option>
+                </select>
+              </label>
+              <label>Min excess depth
+                <span><input type="number" min="0" max="10" step="0.05" value={minRegionExcessDepth}
+                  onChange={(event) => onMinRegionDepthChange(Number(event.target.value) || 0)} />
+                  {analysis?.quality?.vertical_reference_verified ? 'm' : 'source units'}</span>
+              </label>
+            </div>
+            {filteredRegions.length > 0 ? <ol className="terrain-region-list">
+              {filteredRegions.map((region) => <li key={region.id} className={region.kind}>
+                <div className="terrain-region-head"><b>{region.kind === 'cut' ? 'Potential cut' : 'Potential fill'} · {region.id.slice(-3)}</b>
+                  <span>{(region.area_m2 / 10000).toFixed(2)} ha</span></div>
+                <div className="terrain-region-stats"><span>Volume* <b>{region.volume_m3.toLocaleString('en-IN', { maximumFractionDigits: 0 })} m³</b></span>
+                  <span>Mean / max excess <b>{region.mean_excess_depth.toFixed(2)} / {region.max_excess_depth.toFixed(2)}</b></span></div>
+                <div className="terrain-region-head"><small>{region.center.latitude.toFixed(4)}° N, {region.center.longitude.toFixed(4)}° E</small>
+                  <Button variant="outline" onClick={() => { onFocusRegion(region); setOpenTool(null); }}>Focus</Button></div>
+              </li>)}
+            </ol> : <p className="terrain-region-empty">No zones meet these filters.</p>}
+            <small className="terrain-region-caveat">*Threshold-adjusted screening estimate. Confirm units, datum and co-registration; not a verified volume.</small>
+            {matchingRegionCount > filteredRegions.length && <small className="terrain-region-caveat">Showing {filteredRegions.length} of {matchingRegionCount} matching zones by volume.</small>}
+          </Popover.Content></Popover.Portal>
+        </Popover.Root>
         <Button className="terrain-tool-button" variant={analysisTool === 'point' ? 'primary' : 'outline'}
           disabled={!analysis || !showDem} aria-pressed={analysisTool === 'point'} title="Inspect a DEM point"
           aria-label="Inspect a DEM point" onClick={() => {
@@ -562,6 +680,18 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
           </div></div>
           <div className="terrain-legend-foot"><i className="terrain-legend-neutral" />Within threshold <i className="terrain-legend-nodata" />NoData</div>
           <small className="terrain-legend-caveat">Color bands show amount beyond the threshold ({verticalUnits}). Verify vertical reference and co-registration; change is preliminary.</small>
+        </> : mode === 'slope' ? <>
+          <b>Apparent slope · After surface</b>
+          <p>Angle derived from neighboring elevation samples; color classes are in degrees.</p>
+          <div className="terrain-elevation-ramp" style={{ background: `linear-gradient(90deg, ${SLOPE_RAMP.join(', ')})` }} />
+          <div className="terrain-ramp-labels"><span>0°</span><span>40°+</span></div>
+          <small className="terrain-legend-caveat">Slope assumes elevation units are compatible with the projected metre grid. Verify vertical units and datum; values are screening estimates.</small>
+        </> : mode === 'hillshade' ? <>
+          <b>Hillshade · After surface</b>
+          <p>Grayscale relief under simulated northwest light (315° azimuth, 45° altitude).</p>
+          <div className="terrain-elevation-ramp" style={{ background: 'linear-gradient(90deg, #000000, #ffffff)' }} />
+          <div className="terrain-ramp-labels"><span>Shadow</span><span>Lit</span></div>
+          <small className="terrain-legend-caveat">Display-only shading; it does not alter elevations or indicate extraction.</small>
         </> : <>
           <b>{mode === 'before' ? 'Before surface' : 'After surface'} · elevation</b>
           <p>Color shows raster elevation, not change. Before and After share this scale.</p>
