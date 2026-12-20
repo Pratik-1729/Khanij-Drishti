@@ -114,8 +114,16 @@ const TERRAIN_DB = 'khanijdrishti-terrain-cache';
 const TERRAIN_STORE = 'snapshots';
 const TERRAIN_SNAPSHOT_KEY = 'latest';
 type PersistedSourceAsset = NonNullable<TerrainAnalysis['source_assets']>[number];
+type WorkerHealthView = {
+  status: 'online' | 'offline' | 'unknown';
+  online_workers: number;
+  active_jobs: number;
+  last_seen_at?: string | null;
+};
 type WorkerJobView = {
   jobId: string;
+  jobType?: string;
+  sourceAssets?: PersistedSourceAsset[];
   jobToken: string;
   status: string;
   progress: number;
@@ -123,6 +131,7 @@ type WorkerJobView = {
   maxAttempts: number;
   resultMessage?: string;
   errorMessage?: string;
+  cancelRequested?: boolean;
 };
 type TerrainSnapshot = {
   analysis: TerrainAnalysis;
@@ -203,6 +212,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [deletingAssets, setDeletingAssets] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [workerJob, setWorkerJob] = useState<WorkerJobView | null>(null);
+  const [workerHealth, setWorkerHealth] = useState<WorkerHealthView>({
+    status: 'unknown', online_workers: 0, active_jobs: 0,
+  });
   const [workerBusy, setWorkerBusy] = useState(false);
   const [workerError, setWorkerError] = useState('');
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
@@ -212,6 +224,23 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [messageKind, setMessageKind] = useState<'info' | 'error'>('info');
   const [isDemo, setIsDemo] = useState(DEMO_ENABLED);
   const requestVersion = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/worker/status');
+        if (!response.ok) throw new Error('Worker status unavailable');
+        const status = await response.json() as WorkerHealthView;
+        if (active) setWorkerHealth(status);
+      } catch {
+        if (active) setWorkerHealth((current) => ({ ...current, status: 'unknown' }));
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -323,27 +352,40 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       if (result.status === 'queued' && result.job_id && result.job_access_token) {
         const jobId = result.job_id;
         const jobToken = result.job_access_token;
+        const jobType = analysisMode === 'single' ? 'terrain.mesh' : 'terrain.compare';
+        setWorkerJob({ jobId, jobToken, jobType, sourceAssets: result.source_assets,
+          status: 'queued', progress: 5, attemptCount: 0, maxAttempts: 3 });
         setMessage('Source GeoTIFFs stored. Waiting for the terrain worker…');
         let latestStatus = 'queued';
         let latestProgress = 5;
-        while (request === requestVersion.current && latestStatus !== 'complete') {
+        while (request === requestVersion.current && !['complete', 'failed', 'rejected', 'cancelled'].includes(latestStatus)) {
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
           if (request !== requestVersion.current) return;
           const statusResponse = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
             headers: { 'X-Job-Token': jobToken },
           });
           const status = await statusResponse.json() as {
-            status?: string; progress?: number; error_message?: string | null; detail?: string;
+            status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
+            cancel_requested?: boolean; error_message?: string | null;
+            result_summary?: { message?: string }; detail?: string;
           };
           if (!statusResponse.ok) throw new Error(status.detail || `Could not read terrain job status (HTTP ${statusResponse.status}).`);
           latestStatus = status.status ?? latestStatus;
           latestProgress = status.progress ?? latestProgress;
-          if (latestStatus === 'failed' || latestStatus === 'rejected') {
-            throw new Error(status.error_message || `Terrain processing ${latestStatus}.`);
+          setWorkerJob((current) => current?.jobId === jobId ? { ...current, status: latestStatus,
+            progress: latestProgress, attemptCount: status.attempt_count ?? current.attemptCount,
+            maxAttempts: status.max_attempts ?? current.maxAttempts,
+            resultMessage: status.result_summary?.message ?? current.resultMessage,
+            errorMessage: status.error_message ?? undefined,
+            cancelRequested: status.cancel_requested ?? current.cancelRequested } : current);
+          if (latestStatus === 'failed' || latestStatus === 'rejected' || latestStatus === 'cancelled') {
+            throw new Error(status.error_message || (latestStatus === 'cancelled'
+              ? 'Terrain processing was cancelled.' : `Terrain processing ${latestStatus}.`));
           }
           if (latestStatus === 'complete') break;
           setMessage(`Terrain worker ${latestStatus} · ${latestProgress}% · keep this panel open to watch progress.`);
         }
+        if (latestStatus === 'cancelled') throw new Error('Terrain job was cancelled.');
         if (latestStatus !== 'complete') throw new Error(`Terrain job ${jobId} is still running. Reopen the task later to check its status.`);
         const resultResponse = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/result`, {
           headers: { 'X-Job-Token': jobToken },
@@ -445,7 +487,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         throw new Error(queued.detail || `Could not queue job (HTTP ${queuedResponse.status}).`);
       }
       const jobId = queued.job_id, jobToken = queued.job_access_token;
-      setWorkerJob({ jobId, jobToken, status: 'queued', progress: 0, attemptCount: 0, maxAttempts: 3 });
+      setWorkerJob({ jobId, jobToken, jobType: 'demo.noop', status: 'queued', progress: 0, attemptCount: 0, maxAttempts: 3 });
       let terminal = false;
       for (let poll = 0; poll < 60; poll += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 700));
@@ -454,20 +496,97 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         });
         const status = await response.json() as {
           status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
-          result_summary?: { message?: string }; error_message?: string | null; detail?: string;
+          cancel_requested?: boolean; result_summary?: { message?: string };
+          error_message?: string | null; detail?: string;
         };
         if (!response.ok) throw new Error(status.detail || `Could not read job status (HTTP ${response.status}).`);
         const next: WorkerJobView = {
-          jobId, jobToken, status: status.status ?? 'unknown', progress: status.progress ?? 0,
+          jobId, jobToken, jobType: 'demo.noop', status: status.status ?? 'unknown', progress: status.progress ?? 0,
           attemptCount: status.attempt_count ?? 0, maxAttempts: status.max_attempts ?? 3,
           resultMessage: status.result_summary?.message, errorMessage: status.error_message ?? undefined,
+          cancelRequested: status.cancel_requested ?? false,
         };
         setWorkerJob(next);
-        if (['complete', 'failed', 'rejected'].includes(next.status)) { terminal = true; break; }
+        if (['complete', 'failed', 'rejected', 'cancelled'].includes(next.status)) { terminal = true; break; }
       }
       if (!terminal) setWorkerError('Job is still queued or running. Refresh its status below, or check that the worker container is healthy.');
     } catch (error) {
       setWorkerError(error instanceof Error ? error.message : 'Background job could not be started.');
+    } finally {
+      setWorkerBusy(false);
+    }
+  };
+
+  const cancelActiveWorkerJob = async () => {
+    const active = workerJob;
+    if (!active || ['complete', 'failed', 'rejected', 'cancelled'].includes(active.status) || active.cancelRequested) return;
+    setWorkerError('');
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(active.jobId)}/cancel`, {
+        method: 'POST', headers: { 'X-Job-Token': active.jobToken },
+      });
+      const result = await response.json() as { status?: string; message?: string; detail?: string };
+      if (!response.ok) throw new Error(result.detail || `Could not cancel job (HTTP ${response.status}).`);
+      setWorkerJob((current) => current?.jobId === active.jobId ? {
+        ...current, status: result.status === 'cancelled' ? 'cancelled' : current.status,
+        progress: result.status === 'cancelled' ? 100 : current.progress,
+        cancelRequested: true,
+        resultMessage: result.message,
+      } : current);
+    } catch (error) {
+      setWorkerError(error instanceof Error ? error.message : 'Could not cancel the background job.');
+    }
+  };
+
+  const retryFailedWorkerJob = async () => {
+    const failed = workerJob;
+    if (!failed || failed.status !== 'failed' || workerBusy) return;
+    setWorkerBusy(true);
+    setWorkerError('');
+    try {
+      const retryResponse = await fetch(`/api/jobs/${encodeURIComponent(failed.jobId)}/retry`, {
+        method: 'POST', headers: { 'X-Job-Token': failed.jobToken },
+      });
+      const retryBody = await retryResponse.json() as { detail?: string };
+      if (!retryResponse.ok) throw new Error(retryBody.detail || `Could not retry job (HTTP ${retryResponse.status}).`);
+      setWorkerJob({ ...failed, status: 'queued', progress: 5, attemptCount: 0, errorMessage: undefined });
+      let statusName = 'queued';
+      for (let poll = 0; poll < 600; poll += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        const response = await fetch(`/api/jobs/${encodeURIComponent(failed.jobId)}`, {
+          headers: { 'X-Job-Token': failed.jobToken },
+        });
+        const status = await response.json() as {
+          status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
+          cancel_requested?: boolean; result_summary?: { message?: string };
+          error_message?: string | null; detail?: string;
+        };
+        if (!response.ok) throw new Error(status.detail || `Could not read job status (HTTP ${response.status}).`);
+        statusName = status.status ?? statusName;
+        setWorkerJob({ ...failed, status: statusName, progress: status.progress ?? 0,
+          attemptCount: status.attempt_count ?? 0, maxAttempts: status.max_attempts ?? 3,
+          resultMessage: status.result_summary?.message, errorMessage: status.error_message ?? undefined,
+          cancelRequested: status.cancel_requested ?? false });
+        if (['complete', 'failed', 'rejected', 'cancelled'].includes(statusName)) break;
+      }
+      if (statusName === 'complete' && (failed.jobType === 'terrain.mesh' || failed.jobType === 'terrain.compare')) {
+        const resultResponse = await fetch(`/api/jobs/${encodeURIComponent(failed.jobId)}/result`, {
+          headers: { 'X-Job-Token': failed.jobToken },
+        });
+        const result = await resultResponse.json() as TerrainAnalysis & { detail?: string };
+        if (!resultResponse.ok) throw new Error(result.detail || `Could not load terrain result (HTTP ${resultResponse.status}).`);
+        setAnalysis({ ...result, job_id: failed.jobId, job_access_token: failed.jobToken,
+          source_assets: failed.sourceAssets });
+        setIsDemo(false);
+        setMode(failed.jobType === 'terrain.mesh' ? 'after' : 'change');
+        setMessage('Retried terrain job completed. Review the result and its quality notes.');
+        setMessageKind('info');
+      }
+      if (!['complete', 'failed', 'rejected', 'cancelled'].includes(statusName)) {
+        setWorkerError('Job is still running. Refresh its status later or check worker health.');
+      }
+    } catch (error) {
+      setWorkerError(error instanceof Error ? error.message : 'Could not retry the background job.');
     } finally {
       setWorkerBusy(false);
     }
@@ -483,12 +602,14 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       });
       const status = await response.json() as {
         status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
-        result_summary?: { message?: string }; error_message?: string | null; detail?: string;
+        cancel_requested?: boolean; result_summary?: { message?: string };
+        error_message?: string | null; detail?: string;
       };
       if (!response.ok) throw new Error(status.detail || `Could not read job status (HTTP ${response.status}).`);
       setWorkerJob({ ...workerJob, status: status.status ?? workerJob.status, progress: status.progress ?? workerJob.progress,
         attemptCount: status.attempt_count ?? workerJob.attemptCount, maxAttempts: status.max_attempts ?? workerJob.maxAttempts,
-        resultMessage: status.result_summary?.message, errorMessage: status.error_message ?? undefined });
+        resultMessage: status.result_summary?.message, errorMessage: status.error_message ?? undefined,
+        cancelRequested: status.cancel_requested ?? workerJob.cancelRequested });
     } catch (error) {
       setWorkerError(error instanceof Error ? error.message : 'Could not refresh the job status.');
     } finally {
@@ -638,6 +759,14 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
           <section className="terrain-panel-section terrain-worker-section">
             <div className="terrain-panel-section-title"><span>06</span><b>Background worker</b></div>
+            <div className={`terrain-worker-health ${workerHealth.status}`} role="status">
+              <span className="terrain-worker-health-dot" />
+              <div><b>Worker {workerHealth.status}</b>
+                <small>{workerHealth.status === 'offline'
+                  ? 'Queued work will wait until a worker reconnects.'
+                  : `${workerHealth.online_workers} online · ${workerHealth.active_jobs} active`}</small>
+              </div>
+            </div>
             <p className="terrain-panel-hint">Safe queue checks only. They do not change DEMs or operational records.</p>
             <div className="terrain-worker-actions">
               <Button variant="outline" disabled={workerBusy} onClick={() => void runQueueDemo(false)}>Run queue check</Button>
@@ -652,8 +781,13 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               {workerJob.errorMessage && <p>{workerJob.errorMessage}</p>}
             </div>}
             {workerError && <p className="terrain-worker-error" role="status">{workerError}</p>}
-            {workerJob && !workerBusy && !['complete', 'failed', 'rejected'].includes(workerJob.status)
+            {workerJob && !['complete', 'failed', 'rejected', 'cancelled'].includes(workerJob.status)
+              && <Button variant="ghost" disabled={workerJob.cancelRequested}
+                onClick={() => void cancelActiveWorkerJob()}>{workerJob.cancelRequested ? 'Cancellation requested…' : 'Cancel job'}</Button>}
+            {workerJob && !workerBusy && !['complete', 'failed', 'rejected', 'cancelled'].includes(workerJob.status)
               && <Button variant="ghost" className="terrain-worker-refresh" onClick={() => void refreshQueueStatus()}>Refresh job status</Button>}
+            {workerJob?.status === 'failed' && <Button variant="outline" disabled={workerBusy}
+              onClick={() => void retryFailedWorkerJob()}>Retry failed job</Button>}
           </section>
         </aside>
       </div>

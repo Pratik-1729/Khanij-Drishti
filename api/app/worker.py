@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import socket
 import threading
 import time
 import uuid
@@ -19,7 +21,42 @@ from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("khanijdrishti.worker")
-WORKER_NAME = "phase3-terrain-worker"
+WORKER_NAME = os.environ.get("WORKER_NAME", socket.gethostname())
+
+
+class JobCancelled(Exception):
+    """Raised when an active job has received a cooperative cancellation request."""
+
+
+_worker_state_lock = threading.Lock()
+_current_job_id: str | None = None
+
+
+def _set_current_job(job_id: str | None) -> None:
+    global _current_job_id
+    with _worker_state_lock:
+        _current_job_id = job_id
+
+
+def record_worker_heartbeat(status: str = "online") -> None:
+    with _worker_state_lock:
+        current_job = _current_job_id
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO worker_heartbeats (worker_name, status, current_job_id, started_at, last_seen_at)
+               VALUES (%s,%s,%s,now(),now())
+               ON CONFLICT (worker_name) DO UPDATE SET status=EXCLUDED.status,
+                 current_job_id=EXCLUDED.current_job_id, last_seen_at=now()""",
+            (WORKER_NAME, status, uuid.UUID(current_job) if current_job else None),
+        )
+
+
+def _worker_heartbeat_loop(stop: threading.Event) -> None:
+    while not stop.wait(10):
+        try:
+            record_worker_heartbeat()
+        except Exception:
+            logger.exception("Worker heartbeat update failed")
 
 
 def claim_job(job_id: str, job_type: str) -> dict | None:
@@ -43,6 +80,19 @@ def get_job_state(job_id: str) -> str | None:
         cur.execute("SELECT status FROM processing_jobs WHERE job_id=%s", (uuid.UUID(job_id),))
         row = cur.fetchone()
         return row["status"] if row else None
+
+
+def cancellation_requested(job_id: str) -> bool:
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT cancel_requested_at IS NOT NULL AS requested FROM processing_jobs WHERE job_id=%s",
+                    (uuid.UUID(job_id),))
+        row = cur.fetchone()
+        return bool(row and row["requested"])
+
+
+def check_cancelled(job_id: str) -> None:
+    if cancellation_requested(job_id):
+        raise JobCancelled("Job cancelled by requester.")
 
 
 def touch_heartbeat(job_id: str) -> None:
@@ -97,12 +147,16 @@ def run_terrain_mesh(envelope: JobEnvelope) -> None:
     sources = assets.get_job_source_objects(job_id)
     if "dem" not in sources:
         raise TerrainInputError("The job is missing its persisted source raster.")
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 25, "validating")
     dem = _read_private_object(sources["dem"])
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 55)
     result = build_dem_surface(dem)
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 85)
     assets.store_job_result(job_id, result)
+    check_cancelled(envelope.job_id)
     assets.update_job_asset_status(job_id, "validated")
     metrics = result.get("metrics", {})
     assets.finish_job(job_id, "complete", 100, {
@@ -118,13 +172,17 @@ def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
     sources = assets.get_job_source_objects(job_id)
     if not {"before", "after"}.issubset(sources):
         raise TerrainInputError("The job is missing one or both persisted source rasters.")
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 25, "validating")
     before = _read_private_object(sources["before"])
     after = _read_private_object(sources["after"])
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 45)
     result = analyze_dem_pair(before, after, float(parameters.get("min_change_m", 0.1)))
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 85)
     assets.store_job_result(job_id, result)
+    check_cancelled(envelope.job_id)
     assets.update_job_asset_status(job_id, "validated")
     metrics = result.get("metrics", {})
     assets.finish_job(job_id, "complete", 100, {
@@ -140,16 +198,20 @@ def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
 def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
     if envelope.job_type != "demo.noop":
         raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 25, "validating")
     time.sleep(0.35)
+    check_cancelled(envelope.job_id)
     if parameters.get("simulate_permanent_failure"):
         raise RuntimeError("Simulated permanent failure; all configured attempts will fail and the job will be dead-lettered.")
     if parameters.get("simulate_retry") and attempt == 1:
         raise RuntimeError("Simulated transient failure; the durable retry path will run this job again.")
     update_progress(envelope.job_id, 55)
     time.sleep(0.35)
+    check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 85)
     time.sleep(0.35)
+    check_cancelled(envelope.job_id)
     assets.finish_job(UUID(envelope.job_id), "complete", 100, {
         "worker": WORKER_NAME,
         "message": "Demo job completed. No source assets or operational records were changed.",
@@ -199,10 +261,12 @@ def on_message(channel, method, properties, body: bytes) -> None:
 
     attempt = int(claimed["attempt_count"])
     max_attempts = int(claimed["max_attempts"])
+    _set_current_job(envelope.job_id)
     heartbeat_stop = threading.Event()
     heartbeat = threading.Thread(target=_heartbeat_loop, args=(envelope.job_id, heartbeat_stop), daemon=True)
     heartbeat.start()
     try:
+        record_worker_heartbeat()
         parameters = claimed["parameters"] or {}
         if envelope.job_type == "demo.noop":
             run_demo_job(envelope, attempt, parameters)
@@ -212,6 +276,10 @@ def on_message(channel, method, properties, body: bytes) -> None:
             run_terrain_mesh(envelope)
         else:
             raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+    except JobCancelled as exc:
+        assets.finish_job(UUID(envelope.job_id), "cancelled", 100, {"message": "Cancelled by requester."},
+                          "job_cancelled", str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
     except TerrainInputError as exc:
         logger.info("Terrain input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
@@ -248,6 +316,11 @@ def on_message(channel, method, properties, body: bytes) -> None:
     finally:
         heartbeat_stop.set()
         heartbeat.join(timeout=2)
+        _set_current_job(None)
+        try:
+            record_worker_heartbeat()
+        except Exception:
+            logger.exception("Could not clear worker's active-job heartbeat")
 
 
 def consume_forever() -> None:
@@ -278,9 +351,20 @@ def consume_forever() -> None:
 
 def main() -> None:
     pool.open(wait=True, timeout=30)
+    heartbeat_stop = threading.Event()
+    record_worker_heartbeat()
+    heartbeat = threading.Thread(target=_worker_heartbeat_loop, args=(heartbeat_stop,), daemon=True)
+    heartbeat.start()
     try:
         consume_forever()
     finally:
+        heartbeat_stop.set()
+        heartbeat.join(timeout=2)
+        _set_current_job(None)
+        try:
+            record_worker_heartbeat("stopped")
+        except Exception:
+            logger.exception("Could not record worker shutdown")
         pool.close()
 
 

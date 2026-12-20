@@ -27,6 +27,12 @@ class FakeChannel:
 
 
 class WorkerHandlingTests(unittest.TestCase):
+    @patch("api.app.worker.cancellation_requested", return_value=True)
+    def test_cooperative_cancel_raises_worker_signal(self, cancelled):
+        with self.assertRaises(worker.JobCancelled):
+            worker.check_cancelled(str(uuid4()))
+        cancelled.assert_called_once()
+
     def setUp(self):
         self.job_id = uuid4()
         self.envelope = JobEnvelope.create(self.job_id, "demo.noop")
@@ -65,7 +71,8 @@ class WorkerHandlingTests(unittest.TestCase):
             "attempt_count": 3, "max_attempts": 3,
             "parameters": {"simulate_permanent_failure": True},
         }
-        with patch("api.app.worker.time.sleep"):
+        with patch("api.app.worker.time.sleep"), patch("api.app.worker.record_worker_heartbeat"), \
+             patch("api.app.worker.cancellation_requested", return_value=False):
             worker.on_message(self.channel, self.method, self.message, self.body)
 
         self.assertEqual(len(self.channel.published), 1)

@@ -273,6 +273,40 @@ def job_status(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-T
     return job
 
 
+@app.post("/jobs/{job_id}/retry", status_code=202, summary="Retry a failed job using its bearer capability")
+def retry_failed_job(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-Token")):
+    try:
+        job_type = asset_store.reset_failed_job_for_retry(job_id, job_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not job_type:
+        raise HTTPException(404, "Job not found.")
+    try:
+        publish_envelope(JobEnvelope.create(job_id, job_type))
+    except Exception as exc:
+        asset_store.finish_job(job_id, "failed", 100, {}, "queue_unavailable",
+                               "The retry could not be published. Retry again when the worker queue is available.")
+        logger.exception("Could not publish manual job retry", extra={"job_id": str(job_id)})
+        raise HTTPException(503, "Background worker queue is unavailable; retry the request later.") from exc
+    return {"job_id": str(job_id), "status": "queued", "message": "Job retry queued."}
+
+
+@app.post("/jobs/{job_id}/cancel", summary="Cancel queued or active work using its bearer capability")
+def cancel_job(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-Token")):
+    try:
+        status = asset_store.request_job_cancellation(job_id, job_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not status:
+        raise HTTPException(404, "Job not found.")
+    return {"job_id": str(job_id), "status": status,
+            "message": "Job cancelled." if status == "cancelled" else "Cancellation requested; worker will stop at a safe processing boundary."}
+
+
 @app.post("/terrain/mesh", status_code=202, summary="Queue one DEM GeoTIFF for terrain mesh generation")
 async def terrain_mesh(dem: UploadFile = File(..., description="Single elevation GeoTIFF")):
     """Persist one original DEM and queue a mesh preview without inferring change."""
@@ -343,6 +377,20 @@ def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-T
             raise HTTPException(409, "Terrain result is not ready yet.")
         raise HTTPException(404, "This job has no downloadable result.")
     return JSONResponse(result)
+
+
+@app.get("/worker/status", summary="Report recent background-worker heartbeats")
+def worker_status():
+    state = one(
+        """SELECT count(*) FILTER (WHERE status='online' AND last_seen_at >= now() - interval '30 seconds')::int
+                     AS online_workers,
+                  count(*) FILTER (WHERE status='online' AND current_job_id IS NOT NULL
+                                   AND last_seen_at >= now() - interval '30 seconds')::int AS active_jobs,
+                  max(last_seen_at) AS last_seen_at
+           FROM worker_heartbeats""")
+    online = int(state["online_workers"] or 0)
+    return {"status": "online" if online else "offline", "online_workers": online,
+            "active_jobs": int(state["active_jobs"] or 0), "last_seen_at": state["last_seen_at"]}
 
 
 @app.get("/health")

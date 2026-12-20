@@ -83,13 +83,64 @@ def store_asset_for_job(
     }
 
 
+def reset_failed_job_for_retry(job_id: UUID, token: str | None) -> str | None:
+    """Atomically requeue a terminal failure when its bearer capability is valid."""
+    with cursor() as cur:
+        cur.execute("SELECT status, job_type, access_token_hash FROM processing_jobs WHERE job_id=%s FOR UPDATE",
+                    (job_id,))
+        record = cur.fetchone()
+        if not record:
+            return None
+        if not _matches_token(token, record["access_token_hash"]):
+            raise PermissionError("A valid job access token is required.")
+        if record["status"] != "failed":
+            raise ValueError(f"Only failed jobs can be retried (current status: {record['status']}).")
+        if record["job_type"] not in {"demo.noop", "terrain.compare", "terrain.mesh"}:
+            raise ValueError("This job type does not support worker retry.")
+        cur.execute(
+            """UPDATE processing_jobs SET status='queued', progress=5, attempt_count=0,
+                 error_code=NULL, error_message=NULL, cancel_requested_at=NULL, result_summary=%s,
+                 started_at=now(), completed_at=NULL, last_heartbeat_at=NULL, updated_at=now()
+               WHERE job_id=%s""",
+            (Jsonb({"message": "Manually retried; waiting for a worker."}), job_id),
+        )
+        return record["job_type"]
+
+
+def request_job_cancellation(job_id: UUID, token: str | None) -> str | None:
+    """Cancel queued work immediately, or ask an active worker to stop at a safe boundary."""
+    with cursor() as cur:
+        cur.execute("SELECT status, access_token_hash FROM processing_jobs WHERE job_id=%s FOR UPDATE", (job_id,))
+        record = cur.fetchone()
+        if not record:
+            return None
+        if not _matches_token(token, record["access_token_hash"]):
+            raise PermissionError("A valid job access token is required.")
+        if record["status"] == "queued":
+            cur.execute(
+                """UPDATE processing_jobs SET status='cancelled', progress=100,
+                     cancel_requested_at=now(), error_code='job_cancelled',
+                     error_message='Cancelled by the requester.',
+                     result_summary=%s, completed_at=now(), updated_at=now()
+                   WHERE job_id=%s""",
+                (Jsonb({"message": "Queued job cancelled before a worker claimed it."}), job_id),
+            )
+            return "cancelled"
+        if record["status"] in {"validating", "processing"}:
+            cur.execute(
+                """UPDATE processing_jobs SET cancel_requested_at=COALESCE(cancel_requested_at,now()),
+                     updated_at=now() WHERE job_id=%s""", (job_id,))
+            return "cancel_requested"
+        raise ValueError(f"Only queued or active jobs can be cancelled (current status: {record['status']}).")
+
+
 def finish_job(job_id: UUID, status: str, progress: int, result: dict | None = None,
                error_code: str | None = None, error_message: str | None = None) -> None:
     with cursor() as cur:
         cur.execute(
             """UPDATE processing_jobs SET status=%s, progress=%s, result_summary=%s,
                  error_code=%s, error_message=%s, updated_at=now(),
-                 completed_at=CASE WHEN %s IN ('complete','rejected','failed') THEN now() ELSE NULL END
+                 completed_at=CASE WHEN %s IN ('complete','rejected','failed','cancelled') THEN now() ELSE NULL END
                WHERE job_id=%s""",
             (status, progress, Jsonb(result or {}), error_code, error_message, status, job_id),
         )
@@ -117,11 +168,13 @@ def store_job_result(job_id: UUID, result: dict) -> None:
 
 
 def get_job_result(job_id: UUID, token: str | None) -> dict | None:
-    record = one("SELECT access_token_hash FROM processing_jobs WHERE job_id=%s", (job_id,))
+    record = one("SELECT access_token_hash, status FROM processing_jobs WHERE job_id=%s", (job_id,))
     if not record:
         return None
     if not _matches_token(token, record["access_token_hash"]):
         raise PermissionError("A valid job access token is required.")
+    if record["status"] != "complete":
+        return None
     result = one("SELECT object_key FROM job_results WHERE job_id=%s", (job_id,))
     if not result:
         return None
@@ -178,6 +231,7 @@ def get_job(job_id: UUID, token: str | None) -> dict | None:
         "updated_at": record["updated_at"], "assets": assets,
         "attempt_count": record["attempt_count"], "max_attempts": record["max_attempts"],
         "worker_name": record["worker_name"], "last_heartbeat_at": record["last_heartbeat_at"],
+        "cancel_requested": record["cancel_requested_at"] is not None,
     }
 
 
