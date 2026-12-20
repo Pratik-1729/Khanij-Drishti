@@ -302,6 +302,118 @@ def _mean_grid(values: np.ndarray, valid: np.ndarray, out_h: int, out_w: int) ->
     return result
 
 
+def _count_grid(valid: np.ndarray, out_h: int, out_w: int) -> list[list[int]]:
+    height, width = valid.shape
+    result: list[list[int]] = []
+    for gy in range(out_h):
+        y0, y1 = gy * height // out_h, max((gy + 1) * height // out_h, gy * height // out_h + 1)
+        row: list[int] = []
+        for gx in range(out_w):
+            x0, x1 = gx * width // out_w, max((gx + 1) * width // out_w, gx * width // out_w + 1)
+            row.append(int(np.count_nonzero(valid[y0:y1, x0:x1])))
+        result.append(row)
+    return result
+
+
+def _max_grid(values: np.ndarray, valid: np.ndarray, out_h: int, out_w: int) -> list[list[float | None]]:
+    height, width = values.shape
+    result: list[list[float | None]] = []
+    for gy in range(out_h):
+        y0, y1 = gy * height // out_h, max((gy + 1) * height // out_h, gy * height // out_h + 1)
+        row: list[float | None] = []
+        for gx in range(out_w):
+            x0, x1 = gx * width // out_w, max((gx + 1) * width // out_w, gx * width // out_w + 1)
+            cell_valid = valid[y0:y1, x0:x1]
+            cell = values[y0:y1, x0:x1]
+            row.append(float(np.max(cell[cell_valid])) if np.any(cell_valid) else None)
+        result.append(row)
+    return result
+
+
+def _change_regions(removed_grid: list[list[float | None]], fill_grid: list[list[float | None]],
+                    removed_fraction: list[list[float | None]], fill_fraction: list[list[float | None]],
+                    removed_max: list[list[float | None]], fill_max: list[list[float | None]],
+                    valid_counts: list[list[int]], coordinates: list[list[list[float]]],
+                    pixel_area_m2: float) -> dict[str, Any]:
+    """Summarize 8-connected cut/fill clusters on the compact preview grid.
+
+    Each bin carries weighted source-cell area and volume summaries. Spatial
+    grouping is preview-resolution only; adjacent features inside one bin may merge.
+    """
+    height, width = len(removed_grid), len(removed_grid[0]) if removed_grid else 0
+    result: dict[str, Any] = {"resolution": [width, height], "connectivity": 8, "cut": [], "fill": []}
+    for kind, depths, fractions, maxima in (
+        ("cut", removed_grid, removed_fraction, removed_max),
+        ("fill", fill_grid, fill_fraction, fill_max),
+    ):
+        visited = bytearray(height * width)
+        for start_row in range(height):
+            for start_col in range(width):
+                start_index = start_row * width + start_col
+                if visited[start_index]:
+                    continue
+                depth = depths[start_row][start_col]
+                fraction = fractions[start_row][start_col]
+                if depth is None or depth <= 0 or fraction is None or fraction <= 0:
+                    visited[start_index] = 1
+                    continue
+
+                visited[start_index] = 1
+                queue = [start_index]
+                head = 0
+                area_m2 = volume_m3 = max_excess_depth = weighted_lng = weighted_lat = 0.0
+                preview_cells = 0
+                while head < len(queue):
+                    index = queue[head]
+                    head += 1
+                    row, col = divmod(index, width)
+                    bin_depth = depths[row][col] or 0.0
+                    bin_fraction = fractions[row][col] or 0.0
+                    represented_area = valid_counts[row][col] * pixel_area_m2
+                    changed_area = represented_area * bin_fraction
+                    area_m2 += changed_area
+                    # Mean depth is averaged over all valid source cells in the bin,
+                    # so multiplying by represented area preserves its volume sum.
+                    volume_m3 += bin_depth * represented_area
+                    max_excess_depth = max(max_excess_depth, maxima[row][col] or 0.0)
+                    lng, lat = coordinates[row][col]
+                    weighted_lng += lng * changed_area
+                    weighted_lat += lat * changed_area
+                    preview_cells += 1
+                    for delta_row in (-1, 0, 1):
+                        for delta_col in (-1, 0, 1):
+                            if delta_row == 0 and delta_col == 0:
+                                continue
+                            next_row, next_col = row + delta_row, col + delta_col
+                            if not (0 <= next_row < height and 0 <= next_col < width):
+                                continue
+                            next_index = next_row * width + next_col
+                            if visited[next_index]:
+                                continue
+                            visited[next_index] = 1
+                            next_depth = depths[next_row][next_col]
+                            next_fraction = fractions[next_row][next_col]
+                            if next_depth is None or next_depth <= 0 or next_fraction is None or next_fraction <= 0:
+                                continue
+                            queue.append(next_index)
+
+                if area_m2 <= 0:
+                    continue
+                result[kind].append({
+                    "id": f"{kind}-{len(result[kind]) + 1:03d}",
+                    "kind": kind,
+                    "area_m2": round(area_m2, 2),
+                    "volume_m3": round(volume_m3, 2),
+                    "mean_excess_depth": round(volume_m3 / area_m2, 3),
+                    "max_excess_depth": round(max_excess_depth, 3),
+                    "center": {"longitude": round(weighted_lng / area_m2, 7),
+                               "latitude": round(weighted_lat / area_m2, 7)},
+                    "preview_cells": preview_cells,
+                })
+        result[kind].sort(key=lambda region: region["volume_m3"], reverse=True)
+    return result
+
+
 def _coordinate_grid(dataset, out_h: int, out_w: int) -> list[list[list[float]]]:
     """Return WGS84 [longitude, latitude] sample positions aligned with the preview grid."""
     source_x: list[float] = []
@@ -423,7 +535,16 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
         change_grid = _mean_grid(diff, valid, out_h, out_w)
         removed_grid = _mean_grid(positive, valid, out_h, out_w)
         fill_grid = _mean_grid(negative, valid, out_h, out_w)
+        removed_cells = valid & (positive > 0)
+        fill_cells = valid & (negative > 0)
+        removed_fraction = _mean_grid(removed_cells.astype("float32"), valid, out_h, out_w)
+        fill_fraction = _mean_grid(fill_cells.astype("float32"), valid, out_h, out_w)
+        removed_max_grid = _max_grid(positive, valid, out_h, out_w)
+        fill_max_grid = _max_grid(negative, valid, out_h, out_w)
+        valid_cell_count = _count_grid(valid, out_h, out_w)
         coordinates = _coordinate_grid(before_ds, out_h, out_w)
+        regions = _change_regions(removed_grid, fill_grid, removed_fraction, fill_fraction,
+                                 removed_max_grid, fill_max_grid, valid_cell_count, coordinates, pixel_area)
 
         bounds = before_ds.bounds
         bounds_list = [float(bounds.left), float(bounds.bottom), float(bounds.right), float(bounds.top)]
@@ -431,6 +552,9 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
             "grid": {"width": out_w, "height": out_h, "elevation_m": elevations,
                      "before_elevation_m": before_grid, "change_m": change_grid,
                      "removed_m": removed_grid, "fill_m": fill_grid,
+                     "removed_fraction": removed_fraction, "fill_fraction": fill_fraction,
+                     "removed_max_m": removed_max_grid, "fill_max_m": fill_max_grid,
+                     "valid_cell_count": valid_cell_count,
                      "coordinates": coordinates, "bounds": bounds_list},
             "metrics": {"potential_removed_m3": round(removed_volume, 2),
                         "potential_fill_m3": round(fill_volume, 2),
@@ -443,6 +567,7 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
                         "min_change_threshold_m": min_change_m},
             "bounds": bounds_list,
             "crs": before_ds.crs.to_string(),
+            "regions": regions,
             "provenance": {"sources": source_reports, "prepared_crs": before_ds.crs.to_string(),
                           "grid_width": before_ds.width, "grid_height": before_ds.height,
                           "grid_transform": list(before_ds.transform)[:6],

@@ -8,6 +8,7 @@ import { Tabs } from './ui/Tabs';
 import { Switch } from './ui/Switch';
 import { downloadTerrainGlb } from './terrainExport';
 
+
 export type SurfaceMode = 'change' | 'after' | 'before';
 
 export interface TerrainGrid {
@@ -18,8 +19,24 @@ export interface TerrainGrid {
   removed_m: (number | null)[][];
   fill_m: (number | null)[][];
   change_m: (number | null)[][];
+  removed_fraction?: (number | null)[][];
+  fill_fraction?: (number | null)[][];
+  removed_max_m?: (number | null)[][];
+  fill_max_m?: (number | null)[][];
+  valid_cell_count?: number[][];
   coordinates: [number, number][][];
   bounds: [number, number, number, number] | null;
+}
+
+export interface TerrainRegion {
+  id: string;
+  kind: 'cut' | 'fill';
+  area_m2: number;
+  volume_m3: number;
+  mean_excess_depth: number;
+  max_excess_depth: number;
+  center: { longitude: number; latitude: number };
+  preview_cells: number;
 }
 
 export interface TerrainAnalysis {
@@ -49,6 +66,7 @@ export interface TerrainAnalysis {
       nodata_cells: number; valid_fraction: number; vertical_units: string | null;
       vertical_datum: string | null }[];
   };
+  regions?: { resolution: [number, number]; connectivity: 8; cut: TerrainRegion[]; fill: TerrainRegion[] };
   quality?: {
     common_grid_cells?: number;
     common_valid_cells?: number;
@@ -227,6 +245,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [beforeFile, setBeforeFile] = useState<File | null>(null);
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [threshold, setThreshold] = useState(0.1);
+  const [minRegionAreaHa, setMinRegionAreaHa] = useState(0.1);
+  const [minRegionExcessDepth, setMinRegionExcessDepth] = useState(0.1);
+  const [regionFocus, setRegionFocus] = useState<{ longitude: number; latitude: number; height: number; key: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [deletingAssets, setDeletingAssets] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -323,6 +344,18 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
   const changedHa = useMemo(() => (analysis?.metrics.changed_area_m2 ?? 0) / 10000,
     [analysis?.metrics.changed_area_m2]);
+  const candidateRegions = useMemo(() => analysis && analysisMode === 'pair' && analysis.regions
+    ? [...analysis.regions.cut, ...analysis.regions.fill].sort((a, b) => b.volume_m3 - a.volume_m3) : [],
+    [analysis, analysisMode]);
+  const matchingRegions = useMemo(() => candidateRegions
+    .filter((region) => region.area_m2 >= minRegionAreaHa * 10000 && region.max_excess_depth >= minRegionExcessDepth),
+    [candidateRegions, minRegionAreaHa, minRegionExcessDepth]);
+  const filteredRegions = matchingRegions.slice(0, 8);
+  const focusRegion = (region: TerrainRegion) => {
+    setMode('change');
+    setShowDem(true);
+    setRegionFocus({ ...region.center, height: Math.max(1000, Math.sqrt(region.area_m2) * 8), key: Date.now() });
+  };
   const metricsUnavailable = analysisMode === 'single' && !isDemo;
   const formatMetric = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 0 });
   const fileLabel = (file: File | null) => file?.name ?? 'Choose GeoTIFF…';
@@ -679,7 +712,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           <div className="scene-wrap map-scene-wrap">
             <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
               baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo} hasPair={analysisMode === 'pair'}
-              onBasemapChange={setBaseLayer} onMapError={setMapError} />
+              focusCoordinate={regionFocus} onBasemapChange={setBaseLayer} onMapError={setMapError} />
             {!analysis && <div className="terrain-empty-state empty-overlay">
               <span className="empty-state-icon"><FileUp size={20} /></span>
               <strong>No terrain loaded</strong>
@@ -749,6 +782,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <Slider aria-label="Vertical exaggeration" min={0.5} max={3} step={0.1} value={[exaggeration]} disabled={!analysis}
                 onValueChange={(value) => setExaggeration(value[0])} />
             </label>
+            <p className="terrain-panel-hint">The DEM mesh and underlying globe terrain use the same exaggeration. Basemap imagery stays a separate draped layer.</p>
             <div className="terrain-panel-switch-row"><span><b>Elevation mesh</b><small>Show or hide the processed surface</small></span>
               <Switch checked={showDem} onCheckedChange={setShowDem} disabled={!analysis} aria-label="Elevation mesh overlay" />
             </div>
@@ -775,6 +809,35 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               </div>)}
               {analysis.quality?.common_valid_fraction !== undefined && <div><b>Common valid overlap</b><span>{analysis.quality.common_valid_fraction.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 })} · {analysis.quality.common_valid_cells?.toLocaleString()} of {analysis.quality.common_grid_cells?.toLocaleString()} cells</span></div>}
               {analysis.quality?.volume_interpretation.reasons.map((reason) => <p key={reason}>{reason}</p>)}
+            </details>}
+            {analysis && !isDemo && analysisMode === 'pair' && analysis.regions && <details className="terrain-region-finder">
+              <summary>Candidate cut/fill zones · {candidateRegions.length} detected</summary>
+              <p>8-connected clusters on the compact preview grid; nearby features may merge. Candidates are not surveyed boundaries.</p>
+              <div className="terrain-region-filters">
+                <label>Minimum area
+                  <select value={minRegionAreaHa} onChange={(event) => setMinRegionAreaHa(Number(event.target.value))}>
+                    <option value={0}>No minimum</option><option value={0.01}>0.01 ha</option><option value={0.05}>0.05 ha</option>
+                    <option value={0.1}>0.10 ha</option><option value={0.5}>0.50 ha</option><option value={1}>1.00 ha</option>
+                  </select>
+                </label>
+                <label>Min excess depth
+                  <span><input type="number" min="0" max="10" step="0.05" value={minRegionExcessDepth}
+                    onChange={(event) => setMinRegionExcessDepth(Math.max(0, Number(event.target.value) || 0))} />
+                    {analysis.quality?.vertical_reference_verified ? 'm' : 'source units'}</span>
+                </label>
+              </div>
+              {filteredRegions.length > 0 ? <ol className="terrain-region-list">
+                {filteredRegions.map((region) => <li key={region.id} className={region.kind}>
+                  <div className="terrain-region-head"><b>{region.kind === 'cut' ? 'Potential cut' : 'Potential fill'} · {region.id.slice(-3)}</b>
+                    <span>{(region.area_m2 / 10000).toFixed(2)} ha</span></div>
+                  <div className="terrain-region-stats"><span>Volume* <b>{formatMetric(region.volume_m3)} m³</b></span>
+                    <span>Mean / max excess <b>{region.mean_excess_depth.toFixed(2)} / {region.max_excess_depth.toFixed(2)}</b></span></div>
+                  <div className="terrain-region-head"><small>{region.center.latitude.toFixed(4)}° N, {region.center.longitude.toFixed(4)}° E</small>
+                    <Button variant="outline" onClick={() => focusRegion(region)}>Focus</Button></div>
+                </li>)}
+              </ol> : <p className="terrain-region-empty">No zones meet these filters.</p>}
+              <small className="terrain-region-caveat">*Volume uses threshold-adjusted raster values and assumed metres. Confirm units, datum and co-registration; this is a preliminary screening result.</small>
+              {matchingRegions.length > filteredRegions.length && <small className="terrain-region-caveat">Showing the top {filteredRegions.length} of {matchingRegions.length} matching zones by volume.</small>}
             </details>}
           </section>
 

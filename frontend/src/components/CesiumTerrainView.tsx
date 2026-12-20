@@ -21,6 +21,7 @@ interface Props {
   showDem: boolean;
   isDemo: boolean;
   hasPair: boolean;
+  focusCoordinate: { longitude: number; latitude: number; height: number; key: number } | null;
   onBasemapChange: (base: BaseLayer) => void;
   onMapError: (message: string) => void;
 }
@@ -196,7 +197,7 @@ function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) 
     : createThemeImageryProvider(theme, onError);
 }
 
-export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, hasPair,
+export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, hasPair, focusCoordinate,
   onBasemapChange, onMapError }: Props) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
@@ -400,17 +401,20 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     try {
-      // Keep Cesium's globe terrain independent from the uploaded analysis mesh.
-      // The mesh is rendered as its own primitive; testing it against a separate
-      // terrain surface with different sampling can occlude valid DEM triangles.
+      // Keep globe terrain and uploaded mesh as separate surfaces, but exaggerate
+      // both with the same factor and DEM reference height so the map relief does
+      // not appear vertically out of sync with the analysis surface.
       viewer.terrainProvider = globalTerrainRef.current ?? new Cesium.EllipsoidTerrainProvider();
+      const referenceHeight = analysis ? elevationSamples(analysis, mode).min : 0;
+      viewer.scene.verticalExaggeration = analysis ? exaggeration : 1;
+      viewer.scene.verticalExaggerationRelativeHeight = referenceHeight;
       viewer.scene.globe.depthTestAgainstTerrain = !(analysis && showDem);
       viewer.scene.requestRender();
     } catch (error) {
       onMapError(error instanceof Error ? `Could not build 3D terrain context: ${error.message}` : 'Could not build 3D terrain context.');
       viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
     }
-  }, [analysis, showDem, onMapError]);
+  }, [analysis, mode, exaggeration, showDem, onMapError]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -445,6 +449,16 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       duration: 0.8,
     });
   }, [analysis]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed() || !focusCoordinate) return;
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(focusCoordinate.longitude, focusCoordinate.latitude, focusCoordinate.height),
+      orientation: { heading: 0, pitch: Cesium.Math.toRadians(-48), roll: 0 },
+      duration: 0.7,
+    });
+  }, [focusCoordinate]);
 
   useEffect(() => {
     const viewer = viewerRef.current;

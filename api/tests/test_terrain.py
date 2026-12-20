@@ -31,6 +31,13 @@ class TerrainTests(unittest.TestCase):
         result = analyze_dem_pair(before, after, min_change_m=0.1)
         self.assertAlmostEqual(result["metrics"]["potential_removed_m3"], 10.8)
         self.assertAlmostEqual(result["metrics"]["changed_area_m2"], 12)
+        self.assertAlmostEqual(sum(sum(row) for row in result["grid"]["removed_fraction"]), 3)
+        self.assertEqual(sum(sum(row) for row in result["grid"]["valid_cell_count"]), 9)
+        self.assertAlmostEqual(result["grid"]["removed_max_m"][0][0], 0.9, places=5)
+        self.assertEqual(result["regions"]["connectivity"], 8)
+        self.assertEqual(len(result["regions"]["cut"]), 1)
+        self.assertAlmostEqual(result["regions"]["cut"][0]["area_m2"], 12)
+        self.assertAlmostEqual(result["regions"]["cut"][0]["volume_m3"], 10.8)
         self.assertEqual(result["grid"]["width"], 3)
         self.assertEqual(result["grid"]["height"], 3)
         self.assertEqual(len(result["grid"]["coordinates"]), 3)
@@ -49,6 +56,16 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["potential_fill_m3"], 0)
         self.assertEqual(result["metrics"]["changed_area_m2"], 0)
 
+    def test_cut_fill_regions_split_disconnected_clusters_and_join_diagonals(self):
+        before = make_dem([[10] * 4 for _ in range(4)])
+        after = make_dem([[9, 10, 10, 10], [10, 9, 10, 10], [10, 10, 10, 10], [10, 10, 10, 9]])
+        result = analyze_dem_pair(before, after, min_change_m=0.1)
+        cuts = result["regions"]["cut"]
+        self.assertEqual(len(cuts), 2)
+        self.assertEqual(cuts[0]["preview_cells"], 2)  # diagonally adjacent under 8-connectivity
+        self.assertEqual(cuts[1]["preview_cells"], 1)
+        self.assertEqual([region["kind"] for region in result["regions"]["fill"]], [])
+
     def test_known_fill_volume(self):
         before = make_dem([[10, 10], [10, 10]])
         after = make_dem([[11, 11], [11, 11]])
@@ -56,6 +73,8 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["potential_removed_m3"], 0)
         self.assertAlmostEqual(result["metrics"]["potential_fill_m3"], 14.4)
         self.assertAlmostEqual(result["metrics"]["changed_area_m2"], 16)
+        self.assertAlmostEqual(sum(sum(row) for row in result["grid"]["fill_fraction"]), 4)
+        self.assertAlmostEqual(result["grid"]["fill_max_m"][0][0], 0.9, places=5)
 
     def test_nodata_cells_are_excluded_from_pair_metrics(self):
         before = make_dem([[10, -9999], [10, 10]])

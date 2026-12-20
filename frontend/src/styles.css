@@ -1378,3 +1378,24 @@ input[type="range"] { accent-color:var(--primary); }
 .btn:disabled { cursor:not-allowed; opacity:.55; }
 .overview-page .map-status { border-color:color-mix(in srgb,var(--warning) 55%,var(--border)); color:var(--foreground); background:color-mix(in srgb,var(--warning) 12%,var(--card)); }
 .overview-page .map-status button { border-color:var(--border); color:var(--primary-foreground); background:var(--primary); }
+
+/* Candidate cut/fill region summaries inherit the active app theme. */
+.terrain-region-finder { display:grid; gap:7px; padding:8px; border:1px solid var(--border); border-radius:9px; background:var(--surface); }
+.terrain-region-finder summary { color:var(--foreground); cursor:pointer; font-size:9px; font-weight:750; }
+.terrain-region-finder > p,.terrain-region-caveat,.terrain-region-empty { margin:0; color:var(--muted-foreground); font-size:8px; line-height:1.4; }
+.terrain-region-filters { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.terrain-region-filters label { display:grid; gap:3px; color:var(--muted-foreground); font-size:8px; }
+.terrain-region-filters select,.terrain-region-filters input { width:100%; min-width:0; min-height:28px; padding:3px 6px; border:1px solid var(--input); border-radius:6px; color:var(--foreground); background:var(--card); font:inherit; }
+.terrain-region-filters label > span { display:flex; align-items:center; gap:4px; }
+.terrain-region-filters label > span input { flex:1; }
+.terrain-region-list { display:grid; gap:5px; max-height:260px; overflow:auto; margin:0; padding:0; list-style:none; }
+.terrain-region-list li { display:grid; gap:5px; padding:7px; border:1px solid var(--border); border-left:3px solid var(--warning); border-radius:7px; background:var(--card); }
+.terrain-region-list li.fill { border-left-color:var(--info); }
+.terrain-region-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.terrain-region-head b { color:var(--foreground); font-size:8px; }
+.terrain-region-head > span { color:var(--foreground); font-size:8px; font-weight:700; }
+.terrain-region-head small { color:var(--muted-foreground); font-size:7px; }
+.terrain-region-head .ui-button { min-height:24px; padding:0 7px; font-size:8px; }
+.terrain-region-stats { display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+.terrain-region-stats span { display:grid; gap:2px; color:var(--muted-foreground); font-size:7px; }
+.terrain-region-stats b { color:var(--foreground); font-size:8px; }
