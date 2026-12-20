@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import type { SurfaceMode, TerrainAnalysis } from './TerrainWorkbench';
+import type { SurfaceMode, TerrainAnalysis } from './terrainTypes';
 
 export function downloadTerrainGlb(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: number) {
   const { grid } = analysis;

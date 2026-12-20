@@ -1413,3 +1413,15 @@ input[type="range"] { accent-color:var(--primary); }
 .terrain-region-popover .terrain-region-list { max-height:36vh; }
 .terrain-region-popover .terrain-region-head b { font-size:9px; }
 .terrain-region-popover .terrain-region-stats b { font-size:9px; }
+.terrain-floating-tool-card { position:absolute; z-index:9; display:flex; width:min(320px,calc(100% - 58px)); max-height:min(70vh,540px); flex-direction:column; overflow:hidden; border:1px solid var(--border); border-radius:11px; color:var(--foreground); background:color-mix(in srgb,var(--card) 96%,transparent); box-shadow:0 10px 34px #14251d35; backdrop-filter:blur(10px); pointer-events:auto; }
+.terrain-region-floating-card { width:min(370px,calc(100% - 58px)); }
+.terrain-interaction-floating-card { width:min(330px,calc(100% - 58px)); }
+.terrain-floating-tool-header { display:flex; min-height:39px; flex:none; align-items:center; gap:8px; padding:5px 7px 5px 11px; border-bottom:1px solid var(--border); background:var(--surface); cursor:grab; touch-action:none; user-select:none; }
+.terrain-floating-tool-header:active { cursor:grabbing; }
+.terrain-floating-tool-header > b { min-width:0; overflow:hidden; color:var(--foreground); font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+.terrain-floating-tool-header .terrain-drag-hint { margin-left:auto; color:var(--muted-foreground); font-size:7px; white-space:nowrap; }
+.terrain-floating-tool-header .ui-button { width:26px; min-height:26px; flex:none; padding:0; color:var(--muted-foreground); }
+.terrain-floating-tool-header .ui-button:hover { color:var(--foreground); background:var(--muted); }
+.terrain-floating-tool-body { display:grid; gap:8px; overflow:auto; padding:10px; overscroll-behavior:contain; }
+.terrain-floating-inner-card { padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; backdrop-filter:none; }
+.terrain-floating-tool-body .terrain-tool-notice { padding:0; border:0; background:transparent; box-shadow:none; backdrop-filter:none; }
