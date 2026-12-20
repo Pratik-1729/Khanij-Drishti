@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { useI18n } from '../i18n';
-import { Compass, Layers3 } from 'lucide-react';
+import { Activity, Compass, Crosshair, Layers3, RotateCcw } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Popover } from './ui/Popover';
 import type { SurfaceMode, TerrainAnalysis } from './TerrainWorkbench';
@@ -20,6 +20,7 @@ interface Props {
   theme: MapTheme;
   showDem: boolean;
   isDemo: boolean;
+  hasPair: boolean;
   onBasemapChange: (base: BaseLayer) => void;
   onMapError: (message: string) => void;
 }
@@ -30,8 +31,64 @@ const ELEVATION = ['#426d5b', '#648664', '#89976b', '#b3a66c', '#d0bb83', '#e4d8
 
 function elevationSamples(analysis: TerrainAnalysis, mode: SurfaceMode) {
   const source = mode === 'before' ? analysis.grid.before_elevation_m : analysis.grid.elevation_m;
-  const values = source.flat().filter((value): value is number => value !== null && Number.isFinite(value));
+  // Keep one scale for both dates so the same color means the same elevation.
+  const values = [...analysis.grid.before_elevation_m.flat(), ...analysis.grid.elevation_m.flat()]
+    .filter((value): value is number => value !== null && Number.isFinite(value));
   return { source, min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 1 };
+}
+
+function elevationUnitLabel(analysis: TerrainAnalysis): string {
+  const units = analysis.provenance?.sources.map((source) => source.vertical_units?.trim().toLowerCase());
+  const taggedMetres = !!units?.length && units.every((unit) => unit && ['m', 'metre', 'metres', 'meter', 'meters'].includes(unit));
+  return taggedMetres ? 'm' : 'units unverified';
+}
+
+type AnalysisTool = 'off' | 'point' | 'profile';
+type ProfilePoint = { distanceM: number; longitude: number; latitude: number; before: number | null; after: number | null };
+type PointInspection = { longitude: number; latitude: number; before: number | null; after: number | null; change: number | null; status: string };
+
+function nearestGridCell(analysis: TerrainAnalysis, longitude: number, latitude: number): { row: number; col: number } | null {
+  const { coordinates, width, height } = analysis.grid;
+  let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity;
+  let bestRow = -1, bestCol = -1, bestDistance = Infinity;
+  const cosine = Math.cos(Cesium.Math.toRadians(latitude));
+  for (let row = 0; row < height; row += 1) {
+    for (let col = 0; col < width; col += 1) {
+      const point = coordinates[row]?.[col];
+      if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
+      west = Math.min(west, point[0]); east = Math.max(east, point[0]);
+      south = Math.min(south, point[1]); north = Math.max(north, point[1]);
+      const dx = (point[0] - longitude) * cosine;
+      const dy = point[1] - latitude;
+      const distance = dx * dx + dy * dy;
+      if (distance < bestDistance) { bestDistance = distance; bestRow = row; bestCol = col; }
+    }
+  }
+  if (bestRow < 0) return null;
+  const halfCellLon = (east - west) / Math.max(2 * (width - 1), 1);
+  const halfCellLat = (north - south) / Math.max(2 * (height - 1), 1);
+  if (longitude < west - halfCellLon || longitude > east + halfCellLon
+    || latitude < south - halfCellLat || latitude > north + halfCellLat) return null;
+  return { row: bestRow, col: bestCol };
+}
+
+function sampleGrid(grid: (number | null)[][], row: number, col: number): number | null {
+  const value = grid[row]?.[col];
+  return value !== null && value !== undefined && Number.isFinite(value) ? value : null;
+}
+
+function profilePath(points: ProfilePoint[], key: 'before' | 'after', min: number, max: number): string {
+  const values = points.map((point) => point[key]);
+  const width = 320, height = 110, left = 28, top = 8, bottom = 20;
+  let path = '', penDown = false;
+  values.forEach((value, index) => {
+    if (value === null) { penDown = false; return; }
+    const x = left + (points.length <= 1 ? 0 : index / (points.length - 1) * (width - left - 6));
+    const y = top + (1 - (value - min) / Math.max(max - min, 0.001)) * (height - top - bottom);
+    path += `${penDown ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)} `;
+    penDown = true;
+  });
+  return path.trim();
 }
 
 function elevationRampColor(value: number, min: number, max: number): string {
@@ -51,8 +108,8 @@ function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number
   if (mode === 'change') {
     const fill = grid.fill_m[row]?.[col] ?? 0;
     const cut = grid.removed_m[row]?.[col] ?? 0;
-    if (fill > 0.1) return FILL[Math.min(3, Math.floor(Math.log2(fill + 1)))];
-    if (cut > 0.1) return CUT[Math.min(3, Math.floor(Math.log2(cut + 1)))];
+    if (fill > 0) return FILL[Math.min(3, Math.floor(Math.log2(fill + 1)))];
+    if (cut > 0) return CUT[Math.min(3, Math.floor(Math.log2(cut + 1)))];
     return '#778b76';
   }
   const source = mode === 'before' ? grid.before_elevation_m : grid.elevation_m;
@@ -60,56 +117,6 @@ function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number
     .filter((sample): sample is number => sample !== null && sample !== undefined && Number.isFinite(sample));
   const value = samples.length ? samples.reduce((sum, sample) => sum + sample, 0) / samples.length : elevationMin;
   return elevationRampColor(value, elevationMin, elevationMax);
-}
-
-/** Use the uploaded surface itself as local Cesium terrain, so imagery and mesh share heights. */
-function makeLocalTerrainProvider(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: number) {
-  const { grid } = analysis;
-  const { source, min } = elevationSamples(analysis, mode === 'change' ? 'after' : mode);
-  const coordinates = grid.coordinates.flat().filter((point): point is [number, number] => !!point && Number.isFinite(point[0]) && Number.isFinite(point[1]));
-  const longitudes = coordinates.map((point) => point[0]), latitudes = coordinates.map((point) => point[1]);
-  const west = Math.min(...longitudes), east = Math.max(...longitudes);
-  const south = Math.min(...latitudes), north = Math.max(...latitudes);
-  const width = 65, height = 65;
-  const tilingScheme = new Cesium.GeographicTilingScheme();
-
-  return new Cesium.CustomHeightmapTerrainProvider({
-    width,
-    height,
-    tilingScheme,
-    credit: 'Local terrain surface: uploaded DEM/DSM',
-    callback: (x, y, level) => {
-      const rect = tilingScheme.tileXYToRectangle(x, y, level);
-      const heights = new Float32Array(width * height);
-      for (let row = 0; row < height; row += 1) {
-        const lat = Cesium.Math.toDegrees(rect.north - (rect.north - rect.south) * row / (height - 1));
-        for (let col = 0; col < width; col += 1) {
-          const lon = Cesium.Math.toDegrees(rect.west + (rect.east - rect.west) * col / (width - 1));
-          let value = min;
-          if (lon >= west && lon <= east && lat >= south && lat <= north) {
-            const gridCol = Math.max(0, Math.min(grid.width - 1, (lon - west) / Math.max(east - west, 1e-12) * (grid.width - 1)));
-            const gridRow = Math.max(0, Math.min(grid.height - 1, (north - lat) / Math.max(north - south, 1e-12) * (grid.height - 1)));
-            const r0 = Math.floor(gridRow), c0 = Math.floor(gridCol);
-            const r1 = Math.min(grid.height - 1, r0 + 1), c1 = Math.min(grid.width - 1, c0 + 1);
-            const candidates = [source[r0]?.[c0], source[r0]?.[c1], source[r1]?.[c0], source[r1]?.[c1]]
-              .filter((sample): sample is number => sample !== null && sample !== undefined && Number.isFinite(sample));
-            if (candidates.length) {
-              const rowMix = gridRow - r0, colMix = gridCol - c0;
-              const a = source[r0]?.[c0], b = source[r0]?.[c1], c = source[r1]?.[c0], d = source[r1]?.[c1];
-              if ([a, b, c, d].every((sample) => sample !== null && sample !== undefined && Number.isFinite(sample))) {
-                const va = a as number, vb = b as number, vc = c as number, vd = d as number;
-                value = (va * (1 - colMix) + vb * colMix) * (1 - rowMix) + (vc * (1 - colMix) + vd * colMix) * rowMix;
-              } else {
-                value = candidates.reduce((sum, sample) => sum + sample, 0) / candidates.length;
-              }
-            }
-          }
-          heights[row * width + col] = min + (value - min) * exaggeration;
-        }
-      }
-      return heights;
-    },
-  });
 }
 
 function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: number, opacity: number) {
@@ -125,7 +132,7 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
     if (!ll || z === null || z === undefined || !Number.isFinite(z)
       || validForLayer === null || validForLayer === undefined || !Number.isFinite(validForLayer)) return null;
     const raised = baseElevation + (z - baseElevation) * exaggeration;
-    // A small rendering lift prevents z-fighting against the matching local terrain provider.
+    // A small lift avoids coincident-surface artifacts over the independent globe terrain.
     const point = Cesium.Cartesian3.fromDegrees(ll[0], ll[1], raised + 0.2);
     vertexCache[row][col] = point;
     return point;
@@ -189,7 +196,7 @@ function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) 
     : createThemeImageryProvider(theme, onError);
 }
 
-export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo,
+export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, hasPair,
   onBasemapChange, onMapError }: Props) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
@@ -200,7 +207,13 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
   propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
   const meshRef = useRef<Cesium.Primitive | null>(null);
   const imageryRef = useRef<Cesium.ImageryLayer | null>(null);
+  const profileLineRef = useRef<Cesium.Entity | null>(null);
   const lastError = useRef(0);
+  const [analysisTool, setAnalysisTool] = useState<AnalysisTool>('off');
+  const [pointInspection, setPointInspection] = useState<PointInspection | null>(null);
+  const [profile, setProfile] = useState<ProfilePoint[] | null>(null);
+  const [profileStart, setProfileStart] = useState<{ longitude: number; latitude: number } | null>(null);
+  const [toolNotice, setToolNotice] = useState('');
 
   useEffect(() => {
     if (!host.current) return;
@@ -230,7 +243,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     void createGlobalTerrainProvider().then((provider) => {
       if (cancelled || viewer.isDestroyed()) return;
       globalTerrainRef.current = provider;
-      if (!propsRef.current.analysis) viewer.terrainProvider = provider;
+      viewer.terrainProvider = provider;
       provider.errorEvent.addEventListener(() => {
         if (cancelled || viewer.isDestroyed() || viewer.terrainProvider !== provider) return;
         viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
@@ -277,23 +290,127 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       globalTerrainRef.current = null;
       meshRef.current = null;
       imageryRef.current = null;
+      profileLineRef.current = null;
     };
   }, [onMapError]);
+
+  useEffect(() => {
+    setAnalysisTool('off');
+    setPointInspection(null);
+    setProfile(null);
+    setProfileStart(null);
+    setToolNotice('');
+    if (profileLineRef.current && viewerRef.current && !viewerRef.current.isDestroyed()) {
+      viewerRef.current.entities.remove(profileLineRef.current);
+      profileLineRef.current = null;
+    }
+  }, [analysis]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed() || analysisTool === 'off' || !analysis) return;
+    const handler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
+    handler.setInputAction((event: { position: Cesium.Cartesian2 }) => {
+      let worldPosition: Cesium.Cartesian3 | undefined;
+      if (viewer.scene.pickPositionSupported) worldPosition = viewer.scene.pickPosition(event.position);
+      worldPosition ??= viewer.camera.pickEllipsoid(event.position, viewer.scene.globe.ellipsoid) ?? undefined;
+      if (!worldPosition) { setToolNotice('Click a visible point on the terrain.'); return; }
+      const cartographic = Cesium.Cartographic.fromCartesian(worldPosition);
+      const location = { longitude: Cesium.Math.toDegrees(cartographic.longitude), latitude: Cesium.Math.toDegrees(cartographic.latitude) };
+      const cell = nearestGridCell(analysis, location.longitude, location.latitude);
+
+      if (analysisTool === 'point') {
+        if (!cell) {
+          setPointInspection({ ...location, before: null, after: null, change: null, status: 'Outside DEM coverage' });
+          setToolNotice('');
+          return;
+        }
+        const before = sampleGrid(analysis.grid.before_elevation_m, cell.row, cell.col);
+        const after = sampleGrid(analysis.grid.elevation_m, cell.row, cell.col);
+        const change = hasPair ? sampleGrid(analysis.grid.change_m, cell.row, cell.col) : null;
+        const threshold = analysis.metrics.min_change_threshold_m;
+        const status = !hasPair ? (after === null ? 'NoData at this point' : 'Single DEM elevation')
+          : change === null ? 'NoData / no common coverage'
+            : change > threshold ? 'Potential cut · before higher'
+              : change < -threshold ? 'Potential fill · after higher' : 'Within change threshold';
+        setPointInspection({ ...location, before, after, change, status });
+        setToolNotice('');
+        return;
+      }
+
+      if (!cell) { setToolNotice('That point is outside the DEM. Click within the surface.'); return; }
+      if (!profileStart) {
+        setProfileStart(location);
+        setToolNotice('Start point set. Click a second point to finish the profile.');
+        return;
+      }
+      const start = Cesium.Cartographic.fromDegrees(profileStart.longitude, profileStart.latitude);
+      const end = Cesium.Cartographic.fromDegrees(location.longitude, location.latitude);
+      const geodesic = new Cesium.EllipsoidGeodesic(start, end);
+      const horizontalDistance = geodesic.surfaceDistance;
+      if (!Number.isFinite(horizontalDistance) || horizontalDistance < 1) {
+        setToolNotice('Choose two points at least one metre apart.');
+        return;
+      }
+      const coordinates = analysis.grid.coordinates;
+      const cellDistances: number[] = [];
+      if (coordinates[0]?.[0] && coordinates[0]?.[1]) {
+        cellDistances.push(new Cesium.EllipsoidGeodesic(
+          Cesium.Cartographic.fromDegrees(...coordinates[0][0]),
+          Cesium.Cartographic.fromDegrees(...coordinates[0][1])).surfaceDistance);
+      }
+      if (coordinates[0]?.[0] && coordinates[1]?.[0]) {
+        cellDistances.push(new Cesium.EllipsoidGeodesic(
+          Cesium.Cartographic.fromDegrees(...coordinates[0][0]),
+          Cesium.Cartographic.fromDegrees(...coordinates[1][0])).surfaceDistance);
+      }
+      const cellSize = Math.max(1, Math.min(...cellDistances.filter((distance) => distance > 0)));
+      const sampleCount = Math.min(240, Math.max(2, Math.ceil(horizontalDistance / cellSize) + 1));
+      const points: ProfilePoint[] = [];
+      for (let index = 0; index < sampleCount; index += 1) {
+        const fraction = index / (sampleCount - 1);
+        const point = geodesic.interpolateUsingFraction(fraction);
+        const longitude = Cesium.Math.toDegrees(point.longitude);
+        const latitude = Cesium.Math.toDegrees(point.latitude);
+        const sampleCell = nearestGridCell(analysis, longitude, latitude);
+        points.push({
+          distanceM: horizontalDistance * fraction, longitude, latitude,
+          before: sampleCell ? sampleGrid(analysis.grid.before_elevation_m, sampleCell.row, sampleCell.col) : null,
+          after: sampleCell ? sampleGrid(analysis.grid.elevation_m, sampleCell.row, sampleCell.col) : null,
+        });
+      }
+      setProfile(points);
+      setProfileStart(null);
+      setToolNotice('Profile complete. Click again to start another line.');
+      if (profileLineRef.current) viewer.entities.remove(profileLineRef.current);
+      const linePositions = points.filter((point) => point.after !== null)
+        .map((point) => Cesium.Cartesian3.fromDegrees(point.longitude, point.latitude, point.after! + 0.5));
+      if (linePositions.length >= 2) profileLineRef.current = viewer.entities.add({
+        polyline: {
+          positions: linePositions,
+          width: 3,
+          material: Cesium.Color.fromCssColorString('#42d9e8') ?? Cesium.Color.CYAN,
+        },
+      });
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+    return () => handler.destroy();
+  }, [analysis, analysisTool, hasPair, profileStart]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     try {
-      viewer.terrainProvider = analysis
-        ? makeLocalTerrainProvider(analysis, mode, exaggeration)
-        : globalTerrainRef.current ?? new Cesium.EllipsoidTerrainProvider();
-      viewer.scene.globe.depthTestAgainstTerrain = true;
+      // Keep Cesium's globe terrain independent from the uploaded analysis mesh.
+      // The mesh is rendered as its own primitive; testing it against a separate
+      // terrain surface with different sampling can occlude valid DEM triangles.
+      viewer.terrainProvider = globalTerrainRef.current ?? new Cesium.EllipsoidTerrainProvider();
+      viewer.scene.globe.depthTestAgainstTerrain = !(analysis && showDem);
       viewer.scene.requestRender();
     } catch (error) {
       onMapError(error instanceof Error ? `Could not build 3D terrain context: ${error.message}` : 'Could not build 3D terrain context.');
       viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
     }
-  }, [analysis, mode, exaggeration, onMapError]);
+  }, [analysis, showDem, onMapError]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -356,6 +473,21 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       duration: 0.45,
     });
   };
+  const clearProfile = () => {
+    if (profileLineRef.current && viewerRef.current && !viewerRef.current.isDestroyed()) {
+      viewerRef.current.entities.remove(profileLineRef.current);
+      profileLineRef.current = null;
+    }
+    setProfile(null);
+    setProfileStart(null);
+    setToolNotice('');
+  };
+  const sharedElevationRange = analysis ? elevationSamples(analysis, mode) : null;
+  const profileValues = profile?.flatMap((point) => hasPair ? [point.before, point.after] : [point.after])
+    .filter((value): value is number => value !== null && value !== undefined && Number.isFinite(value)) ?? [];
+  const profileMin = profileValues.length ? Math.min(...profileValues) : 0;
+  const profileMax = profileValues.length ? Math.max(...profileValues) : 1;
+  const verticalUnits = analysis ? elevationUnitLabel(analysis) : 'source units';
 
   return <div className="terrain-map-wrap" id="terrain-map-target">
     <div className="cesium-terrain-map" ref={host} aria-label="Interactive Cesium 3D elevation comparison scene. Use mouse or touch to pan, zoom, and rotate." role="region" tabIndex={0} />
@@ -384,8 +516,72 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
             <div className="pitch-switch"><Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button><Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button></div>
           </Popover.Content></Popover.Portal>
         </Popover.Root>
+        <Button className="terrain-tool-button" variant={analysisTool === 'point' ? 'primary' : 'outline'}
+          disabled={!analysis || !showDem} aria-pressed={analysisTool === 'point'} title="Inspect a DEM point"
+          aria-label="Inspect a DEM point" onClick={() => {
+            setAnalysisTool(analysisTool === 'point' ? 'off' : 'point');
+            setProfileStart(null); setPointInspection(null);
+            setToolNotice(analysisTool === 'point' ? '' : 'Click a point on the DEM to inspect its values.');
+          }}><Crosshair size={15} /></Button>
+        <Button className="terrain-tool-button" variant={analysisTool === 'profile' ? 'primary' : 'outline'}
+          disabled={!analysis || !showDem} aria-pressed={analysisTool === 'profile'} title="Draw an elevation profile"
+          aria-label="Draw an elevation profile" onClick={() => {
+            setAnalysisTool(analysisTool === 'profile' ? 'off' : 'profile');
+            setPointInspection(null); setProfileStart(null);
+            setToolNotice(analysisTool === 'profile' ? '' : 'Click a start point, then an end point on the DEM.');
+          }}><Activity size={15} /></Button>
       </div>
     </div>
+    {analysis && showDem && <div className="terrain-interpretation-stack" aria-label="Terrain legend and inspection tools"
+      onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()} onMouseUp={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+      <section className="terrain-legend" aria-live="polite">
+        {mode === 'change' && hasPair ? <>
+          <b>Change heatmap · Before − After</b>
+          <p>Before − After: positive = potential cut; negative = potential fill. Changes within the applied {analysis.metrics.min_change_threshold_m.toFixed(2)} {verticalUnits} threshold are neutral.</p>
+          <div className="terrain-legend-group"><span>Potential cut · before higher</span><div className="terrain-legend-steps">
+            {CUT.map((color, index) => <div key={color}><i style={{ backgroundColor: color }} /><small>{['0–<1', '1–<3', '3–<7', '≥7'][index]}</small></div>)}
+          </div></div>
+          <div className="terrain-legend-group"><span>Potential fill · after higher</span><div className="terrain-legend-steps">
+            {FILL.map((color, index) => <div key={color}><i style={{ backgroundColor: color }} /><small>{['0–<1', '1–<3', '3–<7', '≥7'][index]}</small></div>)}
+          </div></div>
+          <div className="terrain-legend-foot"><i className="terrain-legend-neutral" />Within threshold <i className="terrain-legend-nodata" />NoData</div>
+          <small className="terrain-legend-caveat">Color bands show amount beyond the threshold ({verticalUnits}). Verify vertical reference and co-registration; change is preliminary.</small>
+        </> : <>
+          <b>{mode === 'before' ? 'Before surface' : 'After surface'} · elevation</b>
+          <p>Color shows raster elevation, not change. Before and After share this scale.</p>
+          <div className="terrain-elevation-ramp" style={{ background: `linear-gradient(90deg, ${ELEVATION.join(', ')})` }} />
+          <div className="terrain-ramp-labels"><span>{sharedElevationRange?.min.toFixed(1)} {verticalUnits}</span><span>{sharedElevationRange?.max.toFixed(1)} {verticalUnits}</span></div>
+          <small className="terrain-legend-caveat">Verify source vertical units and datum before interpreting heights.</small>
+        </>}
+      </section>
+
+      {toolNotice && <div className="terrain-tool-notice" role="status">{toolNotice}</div>}
+      {pointInspection && <section className="terrain-inspection-card" aria-live="polite">
+        <div className="terrain-analysis-card-heading"><b>Point inspection</b><Button variant="outline" aria-label="Close point inspection" onClick={() => setPointInspection(null)}>×</Button></div>
+        <span className="terrain-inspection-coords">{pointInspection.latitude.toFixed(5)}° N, {pointInspection.longitude.toFixed(5)}° E</span>
+        <b>{pointInspection.status}</b>
+        {hasPair ? <div className="terrain-inspection-values">
+          <span>Before <b>{pointInspection.before === null ? 'NoData' : `${pointInspection.before.toFixed(2)} ${verticalUnits}`}</b></span>
+          <span>After <b>{pointInspection.after === null ? 'NoData' : `${pointInspection.after.toFixed(2)} ${verticalUnits}`}</b></span>
+          <span>Before − After <b>{pointInspection.change === null ? '—' : `${pointInspection.change > 0 ? '+' : ''}${pointInspection.change.toFixed(2)} ${verticalUnits}`}</b></span>
+        </div> : <span>Elevation: {pointInspection.after === null ? 'NoData' : `${pointInspection.after.toFixed(2)} ${verticalUnits}`}</span>}
+        {hasPair && <small>Positive difference indicates potential cut; negative indicates potential fill. Thresholded change is preliminary.</small>}
+      </section>}
+      {profile && <section className="terrain-profile-card" aria-live="polite">
+        <div className="terrain-analysis-card-heading"><b>Elevation cross-section</b><Button variant="outline" aria-label="Clear profile" onClick={clearProfile}><RotateCcw size={13} /></Button></div>
+        <svg viewBox="0 0 320 110" role="img" aria-label={hasPair ? 'Before and after elevation profile chart' : 'Elevation profile chart'}>
+          <path d="M28 8V90H314" className="terrain-profile-axis" />
+          <text x="2" y="13">{profileMax.toFixed(0)}</text><text x="2" y="89">{profileMin.toFixed(0)}</text>
+          {hasPair && <path d={profilePath(profile, 'before', profileMin, profileMax)} className="terrain-profile-before" />}
+          <path d={profilePath(profile, 'after', profileMin, profileMax)} className="terrain-profile-after" />
+          <text x="28" y="105">0 m</text><text x="265" y="105">{((profile.at(-1)?.distanceM ?? 0) / 1000).toFixed(2)} km</text>
+        </svg>
+        <div className="terrain-profile-legend">{hasPair && <span><i className="profile-before-key" />Before</span>}<span><i className="profile-after-key" />{hasPair ? 'After' : 'Elevation'}</span></div>
+        <small>{profile.length} samples · NoData gaps are left blank · {verticalUnits}</small>
+      </section>}
+    </div>}
     {isDemo && <span className="map-demo-tag">Illustrative synthetic DEM</span>}
   </div>;
 }

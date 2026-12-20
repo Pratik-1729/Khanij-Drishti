@@ -678,7 +678,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         <section className="viewer-card terrain-viewer-card" aria-label="3D terrain comparison">
           <div className="scene-wrap map-scene-wrap">
             <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
-              baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo}
+              baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo} hasPair={analysisMode === 'pair'}
               onBasemapChange={setBaseLayer} onMapError={setMapError} />
             {!analysis && <div className="terrain-empty-state empty-overlay">
               <span className="empty-state-icon"><FileUp size={20} /></span>

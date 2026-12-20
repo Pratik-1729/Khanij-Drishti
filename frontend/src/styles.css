@@ -1311,3 +1311,70 @@ input[type="range"] { accent-color:var(--primary); }
 .terrain-worker-health div { display:grid; gap:2px; }
 .terrain-worker-health b { color:var(--foreground); font-size:9px; text-transform:capitalize; }
 .terrain-worker-health small { color:var(--muted-foreground); font-size:8px; }
+
+/* DEM interpretation legend and map-click analysis tools. */
+.terrain-interpretation-stack { position:absolute; z-index:4; top:10px; left:10px; display:grid; width:min(280px,calc(100% - 92px)); max-height:calc(100% - 20px); align-content:start; gap:7px; overflow:auto; pointer-events:auto; }
+.terrain-legend,.terrain-inspection-card,.terrain-profile-card,.terrain-tool-notice { display:grid; gap:6px; padding:9px 10px; border:1px solid var(--border); border-radius:9px; color:var(--foreground); background:color-mix(in srgb,var(--card) 94%,transparent); box-shadow:0 3px 12px #10251e24; backdrop-filter:blur(8px); }
+.terrain-legend > b,.terrain-inspection-card > b,.terrain-analysis-card-heading b { font-size:10px; }
+.terrain-legend p { margin:0; color:var(--muted-foreground); font-size:8px; line-height:1.4; }
+.terrain-legend-group { display:grid; gap:3px; }
+.terrain-legend-group > span { color:var(--muted-foreground); font-size:8px; font-weight:650; }
+.terrain-legend-steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; }
+.terrain-legend-steps > div { display:grid; gap:2px; text-align:center; }
+.terrain-legend-steps i { height:9px; border-radius:3px; }
+.terrain-legend-steps small,.terrain-legend-foot,.terrain-legend-caveat { color:var(--muted-foreground); font-size:7px; line-height:1.3; }
+.terrain-legend-foot { display:flex; align-items:center; gap:5px; }
+.terrain-legend-neutral,.terrain-legend-nodata { display:inline-block; width:11px; height:9px; border-radius:2px; }
+.terrain-legend-neutral { background:#778b76; }
+.terrain-legend-nodata { border:1px solid var(--border); background:repeating-linear-gradient(135deg,#aeb8bd 0 2px,transparent 2px 4px); }
+.terrain-elevation-ramp { height:10px; border:1px solid #0002; border-radius:4px; }
+.terrain-ramp-labels { display:flex; justify-content:space-between; gap:8px; color:var(--muted-foreground); font-size:7px; }
+.terrain-tool-notice { color:var(--foreground); font-size:9px; line-height:1.4; }
+.terrain-inspection-card { gap:5px; }
+.terrain-analysis-card-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.terrain-analysis-card-heading .ui-button { width:23px; min-width:23px; min-height:23px; justify-content:center; padding:0; font-size:12px; }
+.terrain-inspection-coords,.terrain-inspection-card > span { color:var(--muted-foreground); font-size:8px; }
+.terrain-inspection-values { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+.terrain-inspection-values span { display:grid; gap:2px; padding:5px; border:1px solid var(--border); border-radius:5px; color:var(--muted-foreground); font-size:7px; }
+.terrain-inspection-values b { color:var(--foreground); font-size:8px; }
+.terrain-inspection-card > small,.terrain-profile-card > small { color:var(--muted-foreground); font-size:7px; line-height:1.35; }
+.terrain-profile-card svg { width:100%; height:auto; overflow:visible; }
+.terrain-profile-card svg text { fill:var(--muted-foreground); font-size:8px; }
+.terrain-profile-axis { fill:none; stroke:var(--border); stroke-width:1; }
+.terrain-profile-before,.terrain-profile-after { fill:none; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.terrain-profile-before { stroke:#4ba3d3; }
+.terrain-profile-after { stroke:#e5a544; }
+.terrain-profile-legend { display:flex; gap:10px; color:var(--muted-foreground); font-size:7px; }
+.terrain-profile-legend span { display:flex; align-items:center; gap:4px; }
+.terrain-profile-legend i { display:inline-block; width:10px; height:3px; border-radius:2px; }
+.profile-before-key { background:#4ba3d3; }
+.profile-after-key { background:#e5a544; }
+@media(max-width:620px) {
+  .terrain-interpretation-stack { top:48px; left:7px; width:min(250px,calc(100% - 52px)); max-height:calc(100% - 56px); }
+  .terrain-legend,.terrain-inspection-card,.terrain-profile-card,.terrain-tool-notice { padding:7px 8px; }
+}
+
+/* Last-mile token overrides: keep themed controls consistent even inside map toolbars. */
+:root { --destructive-foreground:#FFFFFF; }
+[data-theme="dark"] { --destructive-foreground:#241010; }
+.ui-button-primary { border-color:var(--primary); color:var(--primary-foreground); background:var(--primary); }
+.ui-button-outline { border-color:var(--border); color:var(--foreground); background:var(--card); }
+.ui-button-ghost { border-color:transparent; color:var(--foreground); background:transparent; }
+.ui-button-primary:hover { border-color:var(--primary); color:var(--primary-foreground); }
+.ui-button-outline:hover { border-color:var(--primary); color:var(--primary); background:var(--secondary); }
+.ui-button-ghost:hover { color:var(--foreground); background:var(--muted); }
+.terrain-map-toolbar .terrain-tool-button.ui-button-primary,
+[data-theme="dark"] .terrain-map-toolbar .terrain-tool-button.ui-button-primary {
+  border-color:var(--primary); color:var(--primary-foreground); background:var(--primary);
+}
+.terrain-map-toolbar .terrain-tool-button.ui-button-outline,
+[data-theme="dark"] .terrain-map-toolbar .terrain-tool-button.ui-button-outline {
+  border-color:var(--border); color:var(--foreground); background:var(--card);
+}
+.terrain-panel-status.ready { color:var(--success); background:color-mix(in srgb,var(--success) 14%,var(--card)); }
+.delete-source-confirm { border-color:var(--destructive)!important; color:var(--destructive-foreground)!important; background:var(--destructive)!important; }
+.topbar-nav button.active { border-color:var(--primary); color:var(--primary-foreground); background:var(--primary); }
+.btn { border:1px solid var(--primary); border-radius:8px; color:var(--primary-foreground); background:var(--primary); }
+.btn:disabled { cursor:not-allowed; opacity:.55; }
+.overview-page .map-status { border-color:color-mix(in srgb,var(--warning) 55%,var(--border)); color:var(--foreground); background:color-mix(in srgb,var(--warning) 12%,var(--card)); }
+.overview-page .map-status button { border-color:var(--border); color:var(--primary-foreground); background:var(--primary); }
