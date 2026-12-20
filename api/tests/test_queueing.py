@@ -5,10 +5,12 @@ from api.app.queueing import JobEnvelope, SUPPORTED_JOB_TYPES
 
 
 class JobEnvelopeTests(unittest.TestCase):
-    def test_terrain_comparison_is_registered_for_async_processing(self):
-        self.assertIn("terrain.compare", SUPPORTED_JOB_TYPES)
-        envelope = JobEnvelope.create(uuid4(), "terrain.compare")
-        self.assertEqual(JobEnvelope.decode(envelope.encode()).job_type, "terrain.compare")
+    def test_terrain_jobs_are_registered_for_async_processing(self):
+        for job_type in ("terrain.compare", "terrain.mesh"):
+            with self.subTest(job_type=job_type):
+                self.assertIn(job_type, SUPPORTED_JOB_TYPES)
+                envelope = JobEnvelope.create(uuid4(), job_type)
+                self.assertEqual(JobEnvelope.decode(envelope.encode()).job_type, job_type)
 
     def test_envelope_round_trips_with_version_and_correlation(self):
         job_id = uuid4()

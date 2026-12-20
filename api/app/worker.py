@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from dataclasses import replace
@@ -14,7 +15,7 @@ from .config import RABBITMQ_URL
 from .db import pool
 from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
 from .storage import get_object
-from .terrain import TerrainInputError, analyze_dem_pair
+from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("khanijdrishti.worker")
@@ -28,11 +29,37 @@ def claim_job(job_id: str, job_type: str) -> dict | None:
             """UPDATE processing_jobs SET status='validating', progress=10,
                    attempt_count=attempt_count+1, worker_name=%s,
                    last_heartbeat_at=now(), updated_at=now()
-               WHERE job_id=%s AND job_type=%s AND status='queued'
+               WHERE job_id=%s AND job_type=%s
+                 AND (status='queued' OR (status IN ('validating','processing')
+                      AND COALESCE(last_heartbeat_at, updated_at) < now() - interval '60 seconds'))
                RETURNING attempt_count, max_attempts, parameters""",
             (WORKER_NAME, uuid.UUID(job_id), job_type),
         )
         return cur.fetchone()
+
+
+def get_job_state(job_id: str) -> str | None:
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT status FROM processing_jobs WHERE job_id=%s", (uuid.UUID(job_id),))
+        row = cur.fetchone()
+        return row["status"] if row else None
+
+
+def touch_heartbeat(job_id: str) -> None:
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE processing_jobs SET last_heartbeat_at=now()
+               WHERE job_id=%s AND status IN ('validating','processing')""",
+            (uuid.UUID(job_id),),
+        )
+
+
+def _heartbeat_loop(job_id: str, stop: threading.Event) -> None:
+    while not stop.wait(10):
+        try:
+            touch_heartbeat(job_id)
+        except Exception:
+            logger.exception("Could not update worker heartbeat", extra={"job_id": job_id})
 
 
 def update_progress(job_id: str, progress: int, status: str = "processing") -> None:
@@ -65,6 +92,27 @@ def _read_private_object(object_key: str) -> bytes:
         body.release_conn()
 
 
+def run_terrain_mesh(envelope: JobEnvelope) -> None:
+    job_id = UUID(envelope.job_id)
+    sources = assets.get_job_source_objects(job_id)
+    if "dem" not in sources:
+        raise TerrainInputError("The job is missing its persisted source raster.")
+    update_progress(envelope.job_id, 25, "validating")
+    dem = _read_private_object(sources["dem"])
+    update_progress(envelope.job_id, 55)
+    result = build_dem_surface(dem)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    assets.update_job_asset_status(job_id, "validated")
+    metrics = result.get("metrics", {})
+    assets.finish_job(job_id, "complete", 100, {
+        "crs": result.get("crs"), "valid_cells": metrics.get("valid_cells"),
+        "result_available": True,
+    })
+    logger.info("Terrain mesh completed", extra={"job_id": envelope.job_id,
+                "message_id": envelope.message_id})
+
+
 def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
     job_id = UUID(envelope.job_id)
     sources = assets.get_job_source_objects(job_id)
@@ -94,6 +142,8 @@ def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
         raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
     update_progress(envelope.job_id, 25, "validating")
     time.sleep(0.35)
+    if parameters.get("simulate_permanent_failure"):
+        raise RuntimeError("Simulated permanent failure; all configured attempts will fail and the job will be dead-lettered.")
     if parameters.get("simulate_retry") and attempt == 1:
         raise RuntimeError("Simulated transient failure; the durable retry path will run this job again.")
     update_progress(envelope.job_id, 55)
@@ -127,27 +177,47 @@ def on_message(channel, method, properties, body: bytes) -> None:
 
     claimed = claim_job(envelope.job_id, envelope.job_type)
     if not claimed:
-        # A completed, active, or duplicate job delivery must never run twice.
+        state = get_job_state(envelope.job_id)
+        if state in {"validating", "processing"}:
+            # A worker may have restarted while its job lease is still fresh. Defer
+            # this delivery rather than ACKing the only copy and stranding the job.
+            logger.info("Deferring redelivery while prior worker lease is active",
+                        extra={"job_id": envelope.job_id, "status": state})
+            try:
+                publish_envelope(replace(envelope, retry_count=envelope.retry_count + 1), destination="retry")
+                channel.basic_ack(delivery_tag=method.delivery_tag)
+            except Exception:
+                logger.exception("Could not defer active job delivery", extra={"job_id": envelope.job_id})
+                time.sleep(2)
+                channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+            return
+        # Completed, rejected, failed, or missing jobs are harmless duplicate deliveries.
         logger.info("Ignoring duplicate or non-queued delivery", extra={"job_id": envelope.job_id,
-                    "message_id": envelope.message_id})
+                    "message_id": envelope.message_id, "status": state})
         channel.basic_ack(delivery_tag=method.delivery_tag)
         return
 
     attempt = int(claimed["attempt_count"])
     max_attempts = int(claimed["max_attempts"])
+    heartbeat_stop = threading.Event()
+    heartbeat = threading.Thread(target=_heartbeat_loop, args=(envelope.job_id, heartbeat_stop), daemon=True)
+    heartbeat.start()
     try:
         parameters = claimed["parameters"] or {}
         if envelope.job_type == "demo.noop":
             run_demo_job(envelope, attempt, parameters)
         elif envelope.job_type == "terrain.compare":
             run_terrain_compare(envelope, parameters)
+        elif envelope.job_type == "terrain.mesh":
+            run_terrain_mesh(envelope)
         else:
             raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
         channel.basic_ack(delivery_tag=method.delivery_tag)
     except TerrainInputError as exc:
         logger.info("Terrain input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
         assets.update_job_asset_status(UUID(envelope.job_id), "rejected")
-        assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, "invalid_geotiff_pair", str(exc))
+        error_code = "invalid_geotiff_pair" if envelope.job_type == "terrain.compare" else "invalid_geotiff"
+        assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, error_code, str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as exc:
         logger.exception("Job attempt failed", extra={"job_id": envelope.job_id,
@@ -159,22 +229,25 @@ def on_message(channel, method, properties, body: bytes) -> None:
                 publish_envelope(retry_envelope, destination="retry")
                 channel.basic_ack(delivery_tag=method.delivery_tag)
             except Exception:
-                logger.exception("Could not publish retry; marking job failed", extra={"job_id": envelope.job_id})
-                assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "retry_publish_failed",
-                                  "The retry message could not be published.")
-                channel.basic_ack(delivery_tag=method.delivery_tag)
+                logger.exception("Could not publish retry; returning original delivery for recovery",
+                                 extra={"job_id": envelope.job_id})
+                time.sleep(2)
+                channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
         else:
             try:
                 _dead_letter(channel, body, properties)
             except Exception:
                 logger.exception("Could not move failed job to dead-letter queue", extra={"job_id": envelope.job_id})
-                assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "dead_letter_publish_failed",
-                                  "All retries failed and the dead-letter copy could not be published.")
+                retry_job(envelope.job_id, "Could not publish the exhausted job to the dead-letter queue.")
+                time.sleep(2)
                 channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
                 return
             assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "max_attempts_exceeded",
                               "The job failed after all retry attempts.")
             channel.basic_ack(delivery_tag=method.delivery_tag)
+    finally:
+        heartbeat_stop.set()
+        heartbeat.join(timeout=2)
 
 
 def consume_forever() -> None:

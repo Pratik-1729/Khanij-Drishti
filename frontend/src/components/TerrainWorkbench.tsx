@@ -310,7 +310,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       form.append('min_change_m', String(threshold));
     }
     setBusy(true);
-    setMessage(analysisMode === 'single' ? 'Reading elevation grid and building a terrain mesh…' : 'Aligning rasters and building the terrain preview…');
+    setMessage(analysisMode === 'single' ? 'Uploading the DEM and queueing terrain mesh generation…' : 'Uploading both DEMs and queueing terrain comparison…');
     setMessageKind('info');
     try {
       const response = await fetch(endpoint, { method: 'POST', body: form });
@@ -320,7 +320,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       if (request !== requestVersion.current) return;
       if (!response.ok) throw new Error(explainUploadError(response.status, result.detail));
       let processed = result as TerrainAnalysis;
-      if (analysisMode === 'pair' && result.status === 'queued' && result.job_id && result.job_access_token) {
+      if (result.status === 'queued' && result.job_id && result.job_access_token) {
         const jobId = result.job_id;
         const jobToken = result.job_access_token;
         setMessage('Source GeoTIFFs stored. Waiting for the terrain worker…');
@@ -430,7 +430,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     URL.revokeObjectURL(url);
   };
 
-  const runQueueDemo = async (simulateRetry = false) => {
+  const runQueueDemo = async (simulateRetry = false, simulatePermanentFailure = false) => {
     if (workerBusy) return;
     setWorkerBusy(true);
     setWorkerError('');
@@ -438,7 +438,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     try {
       const queuedResponse = await fetch('/api/jobs/demo', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ simulate_retry: simulateRetry }),
+        body: JSON.stringify({ simulate_retry: simulateRetry, simulate_permanent_failure: simulatePermanentFailure }),
       });
       const queued = await queuedResponse.json() as { job_id?: string; job_access_token?: string; detail?: string };
       if (!queuedResponse.ok || !queued.job_id || !queued.job_access_token) {
@@ -638,10 +638,11 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
           <section className="terrain-panel-section terrain-worker-section">
             <div className="terrain-panel-section-title"><span>06</span><b>Background worker</b></div>
-            <p className="terrain-panel-hint">Queue connectivity check only. It does not change DEMs or operational records.</p>
+            <p className="terrain-panel-hint">Safe queue checks only. They do not change DEMs or operational records.</p>
             <div className="terrain-worker-actions">
               <Button variant="outline" disabled={workerBusy} onClick={() => void runQueueDemo(false)}>Run queue check</Button>
               <Button variant="ghost" disabled={workerBusy} onClick={() => void runQueueDemo(true)}>Test retry</Button>
+              <Button variant="ghost" disabled={workerBusy} onClick={() => void runQueueDemo(false, true)}>Test dead letter</Button>
             </div>
             {workerJob && <div className={`terrain-worker-status ${workerJob.status}`} aria-live="polite">
               <div><b>{workerJob.status.replaceAll('_', ' ')}</b><span>{workerJob.progress}%</span></div>

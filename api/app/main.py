@@ -24,7 +24,6 @@ from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
 from .migrations import apply_migrations
 from .storage import AssetTooLarge, ObjectStoreError, ensure_bucket, get_object, safe_filename
-from .terrain import TerrainInputError, build_dem_surface
 from .queueing import JobEnvelope, publish_envelope
 
 
@@ -57,6 +56,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 class DemoJobRequest(BaseModel):
     simulate_retry: bool = False
+    simulate_permanent_failure: bool = False
 
 
 # Images (quicklooks, figures, AI rasters) are served straight from the data folder.
@@ -245,7 +245,10 @@ def delete_asset(asset_id: UUID, asset_token: str | None = Header(None, alias="X
 def queue_demo_job(request: DemoJobRequest | None = None):
     """Queue a harmless test job; it only updates its own job status and result summary."""
     simulate_retry = request.simulate_retry if request else False
-    job_id, job_token = asset_store.create_job("demo.noop", {"simulate_retry": simulate_retry})
+    simulate_permanent_failure = request.simulate_permanent_failure if request else False
+    job_id, job_token = asset_store.create_job("demo.noop", {
+        "simulate_retry": simulate_retry, "simulate_permanent_failure": simulate_permanent_failure,
+    })
     asset_store.finish_job(job_id, "queued", 0, {"message": "Waiting for a worker."})
     envelope = JobEnvelope.create(job_id, "demo.noop")
     try:
@@ -270,29 +273,27 @@ def job_status(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-T
     return job
 
 
-@app.post("/terrain/mesh", summary="Convert one DEM GeoTIFF into a Cesium terrain grid")
+@app.post("/terrain/mesh", status_code=202, summary="Queue one DEM GeoTIFF for terrain mesh generation")
 async def terrain_mesh(dem: UploadFile = File(..., description="Single elevation GeoTIFF")):
-    """Persist one original DEM, then create a preview surface without inferring change."""
+    """Persist one original DEM and queue a mesh preview without inferring change."""
     _require_tiff(dem)
     dem_bytes = await dem.read(ASSET_MAX_BYTES + 1)
     if len(dem_bytes) > ASSET_MAX_BYTES:
         raise HTTPException(413, f"DEM upload must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
     job_id, job_token = await run_in_threadpool(asset_store.create_job, "terrain.mesh", {})
-    await run_in_threadpool(asset_store.finish_job, job_id, "processing", 25)
-    try:
-        result = await run_in_threadpool(build_dem_surface, dem_bytes)
-    except TerrainInputError as exc:
-        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "invalid_geotiff", str(exc))
-        raise HTTPException(422, str(exc)) from exc
-    except Exception:
-        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "terrain_processing_failed",
-                                "Could not process this elevation grid.")
-        raise
     sources = await _persist_job_sources(job_id, [("dem", dem, dem_bytes, {})], "dem")
-    await run_in_threadpool(asset_store.update_job_asset_status, job_id, "validated")
-    await run_in_threadpool(asset_store.finish_job, job_id, "complete", 100,
-                            {"crs": result.get("crs"), "valid_cells": result.get("metrics", {}).get("valid_cells")})
-    return {**result, "job_id": str(job_id), "job_access_token": job_token, "source_assets": sources}
+    await run_in_threadpool(asset_store.finish_job, job_id, "queued", 5,
+                            {"message": "Source raster stored; waiting for terrain worker."})
+    try:
+        await run_in_threadpool(publish_envelope, JobEnvelope.create(job_id, "terrain.mesh"))
+    except Exception as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "queue_unavailable",
+                                "Terrain mesh generation could not be queued. The source upload is retained.")
+        logger.exception("Could not queue terrain mesh", extra={"job_id": str(job_id)})
+        raise HTTPException(503, "Terrain worker queue is unavailable. The source upload was stored; retry the task.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "message": "Source raster stored privately. Terrain mesh generation is queued.",
+            "source_assets": [{"role": "dem", **sources[0]}]}
 
 
 @app.post("/terrain/analyze", status_code=202, summary="Queue two DEM GeoTIFFs for asynchronous terrain comparison")
@@ -301,7 +302,7 @@ async def terrain_analyze(
     after: UploadFile = File(..., description="After-survey elevation GeoTIFF"),
     min_change_m: float = Form(0.1, ge=0, le=10),
 ):
-    """Persist original GeoTIFFs, then return a preliminary aligned cut/fill preview."""
+    """Persist original GeoTIFFs, then queue a preliminary aligned cut/fill analysis."""
     _require_tiff(before)
     _require_tiff(after)
     before_bytes = await before.read(ASSET_MAX_BYTES + 1)
