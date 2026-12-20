@@ -1,6 +1,6 @@
 # KhanijDrishti — End-to-End Implementation Plan
 
-**Status:** Phase 2 implementation in progress
+**Status:** Phase 3 implementation in progress (Phase 2 confirmed complete)
 **Plan date:** 19 December 2026  
 **Scope:** Complete, reviewable officer workflow from loaded test data and geospatial uploads through change review, 3D terrain comparison, permit checks and case preparation.
 
@@ -359,7 +359,7 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 - Added `.env.example`, private-storage setup and capability usage docs, a manual expired-object sweep command, and six storage utility tests. Local Python test suite passes (16 tests), API imports/routes load, the frontend production build passes, and Compose YAML parses.
 - Docker/Compose is not installed in this sandbox, so container startup, MinIO readiness, persistence across restart, and live object authorization still need runtime verification.
 
-**Remaining for Phase 2 exit:** run the Compose stack; upload a generated test GeoTIFF; verify bucket privacy, SHA-256/object roundtrip, job/asset token authorization, object deletion, and restart persistence; schedule the manual retention sweep and define/verify backup and restore. Development credentials are placeholders only; user authentication and role-based access are outside this POC capability-token layer.
+**Exit confirmation:** The user confirmed Phase 2 is complete in their Compose environment. The remaining retention, backup/restore scheduling and production identity/security policies are operational hardening items tracked in Phase 8; development credentials remain placeholders and user authentication/role-based access are outside this POC capability-token layer.
 
 ### Phase 3 — Add RabbitMQ workers and status UI
 
@@ -367,6 +367,16 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 2. Create a versioned job envelope and idempotent worker wrapper.
 3. Implement validation worker and a no-op demo worker to prove queue → status → UI progress.
 4. Add structured logs, retry count, cancellation/timeout handling and useful failure states.
+
+**Progress:**
+
+- Added RabbitMQ 4 with a persistent Compose volume, health check, loopback-only management console, and environment-configurable development credentials.
+- Added versioned JSON envelopes, durable main/retry/dead-letter queues, publisher confirms, and a 5-second retry path.
+- Added a separate Python worker with atomic queued-job claims, progress/heartbeat updates, retry counters, and duplicate-delivery guards. `POST /jobs/demo` queues a harmless no-op job; the terrain inspector now has queue and simulated-retry controls that poll the capability-protected status endpoint.
+- Added a forward-only migration for attempt/worker status and tests for envelope validation. The no-data footprint correction remains included: single surfaces use their own masks while change uses the shared valid overlap.
+- Validation: 21 API tests pass, frontend production build passes, Compose YAML parses, API routes import, and `git diff --check` passes. Docker is unavailable in this sandbox, so live broker/worker integration has not yet been exercised.
+
+**Remaining for Phase 3:** run Compose and verify queued status, progress and completion; test simulated failure/retry and dead-letter behavior, duplicate deliveries, API restart with queued work, and worker/broker outage messaging. Then add the validation worker and wire real terrain-processing jobs to the queue. Cancellation/timeouts and full worker health/monitoring remain open.
 
 **Exit:** queued jobs survive API restart, failures are visible/retryable, duplicates do not create duplicate derived assets.
 

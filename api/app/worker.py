@@ -1,0 +1,169 @@
+"""RabbitMQ worker for validation and the Phase 3 no-op queue demonstration."""
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from dataclasses import replace
+from uuid import UUID
+
+import pika
+
+from . import assets
+from .config import RABBITMQ_URL
+from .db import pool
+from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("khanijdrishti.worker")
+WORKER_NAME = "phase3-demo-worker"
+
+
+def claim_job(job_id: str, job_type: str) -> dict | None:
+    """Atomically claim only queued work; duplicate deliveries become harmless no-ops."""
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE processing_jobs SET status='validating', progress=10,
+                   attempt_count=attempt_count+1, worker_name=%s,
+                   last_heartbeat_at=now(), updated_at=now()
+               WHERE job_id=%s AND job_type=%s AND status='queued'
+               RETURNING attempt_count, max_attempts, parameters""",
+            (WORKER_NAME, uuid.UUID(job_id), job_type),
+        )
+        return cur.fetchone()
+
+
+def update_progress(job_id: str, progress: int, status: str = "processing") -> None:
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE processing_jobs SET status=%s, progress=%s,
+                   last_heartbeat_at=now(), updated_at=now()
+               WHERE job_id=%s AND status IN ('validating','processing')""",
+            (status, progress, uuid.UUID(job_id)),
+        )
+
+
+def retry_job(job_id: str, error: str) -> None:
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE processing_jobs SET status='queued', progress=5,
+                   error_code='worker_retry', error_message=%s,
+                   last_heartbeat_at=now(), updated_at=now()
+               WHERE job_id=%s AND status IN ('validating','processing')""",
+            (error[:1000], uuid.UUID(job_id)),
+        )
+
+
+def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
+    if envelope.job_type != "demo.noop":
+        raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
+    update_progress(envelope.job_id, 25, "validating")
+    time.sleep(0.35)
+    if parameters.get("simulate_retry") and attempt == 1:
+        raise RuntimeError("Simulated transient failure; the durable retry path will run this job again.")
+    update_progress(envelope.job_id, 55)
+    time.sleep(0.35)
+    update_progress(envelope.job_id, 85)
+    time.sleep(0.35)
+    assets.finish_job(UUID(envelope.job_id), "complete", 100, {
+        "worker": WORKER_NAME,
+        "message": "Demo job completed. No source assets or operational records were changed.",
+        "attempt_count": attempt,
+        "envelope_schema_version": envelope.schema_version,
+    })
+    logger.info("Job completed", extra={"job_id": envelope.job_id, "message_id": envelope.message_id,
+                "attempt_count": attempt})
+
+
+def _dead_letter(channel, body: bytes, message: pika.BasicProperties) -> None:
+    channel.basic_publish(exchange=DEAD_EXCHANGE, routing_key="dead", body=body,
+                          properties=pika.BasicProperties(content_type="application/json", delivery_mode=2,
+                              message_id=message.message_id, correlation_id=message.correlation_id))
+
+
+def on_message(channel, method, properties, body: bytes) -> None:
+    try:
+        envelope = JobEnvelope.decode(body)
+    except ValueError:
+        logger.exception("Rejecting malformed job envelope")
+        _dead_letter(channel, body, properties)
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+        return
+
+    claimed = claim_job(envelope.job_id, envelope.job_type)
+    if not claimed:
+        # A completed, active, or duplicate job delivery must never run twice.
+        logger.info("Ignoring duplicate or non-queued delivery", extra={"job_id": envelope.job_id,
+                    "message_id": envelope.message_id})
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+        return
+
+    attempt = int(claimed["attempt_count"])
+    max_attempts = int(claimed["max_attempts"])
+    try:
+        run_demo_job(envelope, attempt, claimed["parameters"] or {})
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+    except Exception as exc:
+        logger.exception("Job attempt failed", extra={"job_id": envelope.job_id,
+                       "message_id": envelope.message_id, "attempt_count": attempt})
+        if attempt < max_attempts:
+            retry_job(envelope.job_id, str(exc))
+            retry_envelope = replace(envelope, retry_count=envelope.retry_count + 1)
+            try:
+                publish_envelope(retry_envelope, destination="retry")
+                channel.basic_ack(delivery_tag=method.delivery_tag)
+            except Exception:
+                logger.exception("Could not publish retry; marking job failed", extra={"job_id": envelope.job_id})
+                assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "retry_publish_failed",
+                                  "The retry message could not be published.")
+                channel.basic_ack(delivery_tag=method.delivery_tag)
+        else:
+            try:
+                _dead_letter(channel, body, properties)
+            except Exception:
+                logger.exception("Could not move failed job to dead-letter queue", extra={"job_id": envelope.job_id})
+                assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "dead_letter_publish_failed",
+                                  "All retries failed and the dead-letter copy could not be published.")
+                channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+                return
+            assets.finish_job(UUID(envelope.job_id), "failed", 100, {}, "max_attempts_exceeded",
+                              "The job failed after all retry attempts.")
+            channel.basic_ack(delivery_tag=method.delivery_tag)
+
+
+def consume_forever() -> None:
+    while True:
+        connection = None
+        try:
+            parameters = pika.URLParameters(RABBITMQ_URL)
+            parameters.heartbeat = 30
+            parameters.blocked_connection_timeout = 10
+            connection = pika.BlockingConnection(parameters)
+            channel = connection.channel()
+            declare_topology(channel)
+            channel.confirm_delivery()
+            channel.basic_qos(prefetch_count=1)
+            channel.basic_consume(queue=MAIN_QUEUE, on_message_callback=on_message, auto_ack=False)
+            logger.info("Worker consuming", extra={"queue": MAIN_QUEUE, "worker": WORKER_NAME})
+            channel.start_consuming()
+        except KeyboardInterrupt:
+            logger.info("Worker shutdown requested")
+            return
+        except Exception:
+            logger.exception("Worker connection or consumer failed; reconnecting in 3 seconds")
+            time.sleep(3)
+        finally:
+            if connection and connection.is_open:
+                connection.close()
+
+
+def main() -> None:
+    pool.open(wait=True, timeout=30)
+    try:
+        consume_forever()
+    finally:
+        pool.close()
+
+
+if __name__ == "__main__":
+    main()

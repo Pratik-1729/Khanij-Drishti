@@ -137,6 +137,8 @@ def get_job(job_id: UUID, token: str | None) -> dict | None:
         "result_summary": record["result_summary"], "error_code": record["error_code"],
         "error_message": record["error_message"], "created_at": record["created_at"],
         "updated_at": record["updated_at"], "assets": assets,
+        "attempt_count": record["attempt_count"], "max_attempts": record["max_attempts"],
+        "worker_name": record["worker_name"], "last_heartbeat_at": record["last_heartbeat_at"],
     }
 
 

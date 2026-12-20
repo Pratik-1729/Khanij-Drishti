@@ -3,6 +3,7 @@
 Interactive docs: http://localhost:8000/docs
 """
 import json
+import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import date
@@ -15,6 +16,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFil
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from . import assets as asset_store
@@ -23,6 +25,7 @@ from .db import feature_collection, one, pool, rows
 from .migrations import apply_migrations
 from .storage import AssetTooLarge, ObjectStoreError, ensure_bucket, get_object, safe_filename
 from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
+from .queueing import JobEnvelope, publish_envelope
 
 
 @asynccontextmanager
@@ -44,10 +47,17 @@ async def lifespan(_app):
     pool.close()
 
 
+logger = logging.getLogger("khanijdrishti.api")
+
 app = FastAPI(title="KhanijDrishti API", version="0.1.0", lifespan=lifespan,
               description="Mining and sand enforcement POC by Jensen-vdia Energies. "
                           "Records flagged simulated=true are SYNTHETIC.")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class DemoJobRequest(BaseModel):
+    simulate_retry: bool = False
+
 
 # Images (quicklooks, figures, AI rasters) are served straight from the data folder.
 if DATA_DIR.is_dir():
@@ -229,6 +239,24 @@ def delete_asset(asset_id: UUID, asset_token: str | None = Header(None, alias="X
         except Exception as exc:
             raise HTTPException(503, "Could not delete the stored asset; retry later.") from exc
     return None
+
+
+@app.post("/jobs/demo", status_code=202, summary="Queue a no-op worker job to verify async processing")
+def queue_demo_job(request: DemoJobRequest | None = None):
+    """Queue a harmless test job; it only updates its own job status and result summary."""
+    simulate_retry = request.simulate_retry if request else False
+    job_id, job_token = asset_store.create_job("demo.noop", {"simulate_retry": simulate_retry})
+    asset_store.finish_job(job_id, "queued", 0, {"message": "Waiting for a worker."})
+    envelope = JobEnvelope.create(job_id, "demo.noop")
+    try:
+        publish_envelope(envelope)
+    except Exception as exc:
+        asset_store.finish_job(job_id, "failed", 100, {}, "queue_unavailable",
+                               "RabbitMQ is unavailable; the demo job was not queued.")
+        logger.exception("Could not publish demo job", extra={"job_id": str(job_id)})
+        raise HTTPException(503, "Background worker queue is unavailable. Check RabbitMQ and retry.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "message": "Job queued. Poll its status using the returned capability token."}
 
 
 @app.get("/jobs/{job_id}", summary="Read persisted ingest/processing status using its bearer capability")

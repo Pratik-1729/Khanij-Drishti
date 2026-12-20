@@ -15,3 +15,4 @@ MINIO_BUCKET = os.environ.get("MINIO_BUCKET", "khanij-assets")
 MINIO_SECURE = os.environ.get("MINIO_SECURE", "false").strip().lower() == "true"
 ASSET_MAX_BYTES = int(os.environ.get("ASSET_MAX_BYTES", str(100 * 1024 * 1024)))
 ASSET_RETENTION_DAYS = int(os.environ.get("ASSET_RETENTION_DAYS", "365"))
+RABBITMQ_URL = os.environ.get("RABBITMQ_URL", "amqp://kd_worker:change-this-local-rabbit-secret@localhost:5672/%2F")

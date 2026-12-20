@@ -45,6 +45,22 @@ services:
     # Keep the administration console local-only; the S3 API is internal to the Compose network.
     ports: ["127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"]
 
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-kd_worker}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-change-this-local-rabbit-secret}
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
   api:
     build: ./api
     environment:
@@ -57,6 +73,7 @@ services:
       MINIO_SECURE: "false"
       ASSET_MAX_BYTES: ${ASSET_MAX_BYTES:-104857600}
       ASSET_RETENTION_DAYS: ${ASSET_RETENTION_DAYS:-365}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-kd_worker}:${RABBITMQ_PASSWORD:-change-this-local-rabbit-secret}@rabbitmq:5672/%2F
     volumes:
       - ${DATA_DIR:-./data}:/data:ro   # filled by scripts/sync_data.ps1 (or .sh)
       - ./api/app:/srv/app             # live code reload while developing
@@ -65,12 +82,24 @@ services:
     depends_on:
       db: { condition: service_healthy }
       minio: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
       interval: 10s
       timeout: 3s
       retries: 12
       start_period: 30s
+
+  worker:
+    build: ./api
+    environment:
+      DATABASE_URL: postgresql://khanij:${POSTGRES_PASSWORD:-khanij}@db:5432/khanij
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-kd_worker}:${RABBITMQ_PASSWORD:-change-this-local-rabbit-secret}@rabbitmq:5672/%2F
+    command: python -m app.worker
+    depends_on:
+      api: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    restart: unless-stopped
 
   web:
     build:
@@ -84,3 +113,4 @@ services:
 volumes:
   pgdata:
   miniodata:
+  rabbitmqdata:

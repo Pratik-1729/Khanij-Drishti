@@ -329,8 +329,13 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
 
         out_h = min(MAX_GRID_SIZE, before_ds.height)
         out_w = min(MAX_GRID_SIZE, before_ds.width)
-        before_grid = _mean_grid(before, valid, out_h, out_w)
-        elevations = _mean_grid(after, valid, out_h, out_w)
+        # Render each source surface over its own valid footprint. Pair metrics and
+        # difference layers still use the strict common-valid mask, but masking the
+        # before/after views by the intersection creates avoidable holes in both.
+        before_valid = np.isfinite(before)
+        after_valid = np.isfinite(after)
+        before_grid = _mean_grid(before, before_valid, out_h, out_w)
+        elevations = _mean_grid(after, after_valid, out_h, out_w)
         change_grid = _mean_grid(diff, valid, out_h, out_w)
         removed_grid = _mean_grid(positive, valid, out_h, out_w)
         fill_grid = _mean_grid(negative, valid, out_h, out_w)

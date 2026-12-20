@@ -121,7 +121,9 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
     if (cached) return cached;
     const ll = grid.coordinates[row]?.[col];
     const z = surface[row]?.[col];
-    if (!ll || z === null || z === undefined || !Number.isFinite(z)) return null;
+    const validForLayer = mode === 'change' ? grid.change_m[row]?.[col] : z;
+    if (!ll || z === null || z === undefined || !Number.isFinite(z)
+      || validForLayer === null || validForLayer === undefined || !Number.isFinite(validForLayer)) return null;
     const raised = baseElevation + (z - baseElevation) * exaggeration;
     // A small rendering lift prevents z-fighting against the matching local terrain provider.
     const point = Cesium.Cartesian3.fromDegrees(ll[0], ll[1], raised + 0.2);

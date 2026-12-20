@@ -114,6 +114,16 @@ const TERRAIN_DB = 'khanijdrishti-terrain-cache';
 const TERRAIN_STORE = 'snapshots';
 const TERRAIN_SNAPSHOT_KEY = 'latest';
 type PersistedSourceAsset = NonNullable<TerrainAnalysis['source_assets']>[number];
+type WorkerJobView = {
+  jobId: string;
+  jobToken: string;
+  status: string;
+  progress: number;
+  attemptCount: number;
+  maxAttempts: number;
+  resultMessage?: string;
+  errorMessage?: string;
+};
 type TerrainSnapshot = {
   analysis: TerrainAnalysis;
   sources?: PersistedSourceAsset[];
@@ -192,6 +202,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [busy, setBusy] = useState(false);
   const [deletingAssets, setDeletingAssets] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [workerJob, setWorkerJob] = useState<WorkerJobView | null>(null);
+  const [workerBusy, setWorkerBusy] = useState(false);
+  const [workerError, setWorkerError] = useState('');
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [message, setMessage] = useState(DEMO_ENABLED
     ? 'Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.'
@@ -383,6 +396,72 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     URL.revokeObjectURL(url);
   };
 
+  const runQueueDemo = async (simulateRetry = false) => {
+    if (workerBusy) return;
+    setWorkerBusy(true);
+    setWorkerError('');
+    setWorkerJob(null);
+    try {
+      const queuedResponse = await fetch('/api/jobs/demo', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ simulate_retry: simulateRetry }),
+      });
+      const queued = await queuedResponse.json() as { job_id?: string; job_access_token?: string; detail?: string };
+      if (!queuedResponse.ok || !queued.job_id || !queued.job_access_token) {
+        throw new Error(queued.detail || `Could not queue job (HTTP ${queuedResponse.status}).`);
+      }
+      const jobId = queued.job_id, jobToken = queued.job_access_token;
+      setWorkerJob({ jobId, jobToken, status: 'queued', progress: 0, attemptCount: 0, maxAttempts: 3 });
+      let terminal = false;
+      for (let poll = 0; poll < 60; poll += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+          headers: { 'X-Job-Token': jobToken },
+        });
+        const status = await response.json() as {
+          status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
+          result_summary?: { message?: string }; error_message?: string | null; detail?: string;
+        };
+        if (!response.ok) throw new Error(status.detail || `Could not read job status (HTTP ${response.status}).`);
+        const next: WorkerJobView = {
+          jobId, jobToken, status: status.status ?? 'unknown', progress: status.progress ?? 0,
+          attemptCount: status.attempt_count ?? 0, maxAttempts: status.max_attempts ?? 3,
+          resultMessage: status.result_summary?.message, errorMessage: status.error_message ?? undefined,
+        };
+        setWorkerJob(next);
+        if (['complete', 'failed', 'rejected'].includes(next.status)) { terminal = true; break; }
+      }
+      if (!terminal) setWorkerError('Job is still queued or running. Refresh its status below, or check that the worker container is healthy.');
+    } catch (error) {
+      setWorkerError(error instanceof Error ? error.message : 'Background job could not be started.');
+    } finally {
+      setWorkerBusy(false);
+    }
+  };
+
+  const refreshQueueStatus = async () => {
+    if (!workerJob || workerBusy) return;
+    setWorkerBusy(true);
+    setWorkerError('');
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(workerJob.jobId)}`, {
+        headers: { 'X-Job-Token': workerJob.jobToken },
+      });
+      const status = await response.json() as {
+        status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
+        result_summary?: { message?: string }; error_message?: string | null; detail?: string;
+      };
+      if (!response.ok) throw new Error(status.detail || `Could not read job status (HTTP ${response.status}).`);
+      setWorkerJob({ ...workerJob, status: status.status ?? workerJob.status, progress: status.progress ?? workerJob.progress,
+        attemptCount: status.attempt_count ?? workerJob.attemptCount, maxAttempts: status.max_attempts ?? workerJob.maxAttempts,
+        resultMessage: status.result_summary?.message, errorMessage: status.error_message ?? undefined });
+    } catch (error) {
+      setWorkerError(error instanceof Error ? error.message : 'Could not refresh the job status.');
+    } finally {
+      setWorkerBusy(false);
+    }
+  };
+
   const deleteUploadedSources = async () => {
     const sources = analysis?.source_assets ?? [];
     if (!sources.length) return;
@@ -521,6 +600,25 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <Button variant="outline" disabled={!analysis} onClick={exportAnalysis}><Download size={14} /> Export JSON</Button>
               {isDemo && <Button variant="outline" className="restore-demo-button" onClick={restoreDemo}><RotateCcw size={14} /> Reset demo terrain</Button>}
             </div>
+          </section>
+
+          <section className="terrain-panel-section terrain-worker-section">
+            <div className="terrain-panel-section-title"><span>06</span><b>Background worker</b></div>
+            <p className="terrain-panel-hint">Queue connectivity check only. It does not change DEMs or operational records.</p>
+            <div className="terrain-worker-actions">
+              <Button variant="outline" disabled={workerBusy} onClick={() => void runQueueDemo(false)}>Run queue check</Button>
+              <Button variant="ghost" disabled={workerBusy} onClick={() => void runQueueDemo(true)}>Test retry</Button>
+            </div>
+            {workerJob && <div className={`terrain-worker-status ${workerJob.status}`} aria-live="polite">
+              <div><b>{workerJob.status.replaceAll('_', ' ')}</b><span>{workerJob.progress}%</span></div>
+              <progress value={workerJob.progress} max={100} aria-label="Background job progress" />
+              <small>Attempt {workerJob.attemptCount}/{workerJob.maxAttempts}</small>
+              {workerJob.resultMessage && <p>{workerJob.resultMessage}</p>}
+              {workerJob.errorMessage && <p>{workerJob.errorMessage}</p>}
+            </div>}
+            {workerError && <p className="terrain-worker-error" role="status">{workerError}</p>}
+            {workerJob && !workerBusy && !['complete', 'failed', 'rejected'].includes(workerJob.status)
+              && <Button variant="ghost" className="terrain-worker-refresh" onClick={() => void refreshQueueStatus()}>Refresh job status</Button>}
           </section>
         </aside>
       </div>

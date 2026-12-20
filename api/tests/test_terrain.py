@@ -61,6 +61,19 @@ class TerrainTests(unittest.TestCase):
         self.assertAlmostEqual(result["metrics"]["potential_removed_m3"], 3.6)
         self.assertAlmostEqual(result["metrics"]["changed_area_m2"], 4)
 
+    def test_before_and_after_mesh_views_keep_their_own_valid_footprints(self):
+        before = make_dem([[10, -9999], [10, 10]])
+        after = make_dem([[9, 9], [-9999, 10]])
+        result = analyze_dem_pair(before, after)
+        grid = result["grid"]
+        self.assertEqual(grid["before_elevation_m"][0][1], None)
+        self.assertEqual(grid["elevation_m"][0][1], 9)
+        self.assertEqual(grid["before_elevation_m"][1][0], 10)
+        self.assertEqual(grid["elevation_m"][1][0], None)
+        self.assertEqual(grid["change_m"][0][1], None)
+        self.assertEqual(grid["change_m"][1][0], None)
+        self.assertEqual(result["metrics"]["valid_cells"], 2)
+
     def test_invalid_geotiff_is_rejected(self):
         with self.assertRaisesRegex(TerrainInputError, "Could not read"):
             build_dem_surface(b"not a GeoTIFF")

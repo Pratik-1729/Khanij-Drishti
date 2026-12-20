@@ -1284,3 +1284,17 @@ input[type="range"] { accent-color:var(--primary); }
 .terrain-source-manager .delete-source-button { min-height:32px; }
 .terrain-demo-upload-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
 .terrain-demo-upload-actions .ui-button { min-width:0; min-height:36px; gap:5px; padding:0 6px; font-size:9px; white-space:normal; }
+
+.terrain-worker-section { border-top:1px solid var(--border); }
+.terrain-worker-actions { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.terrain-worker-actions .ui-button { min-height:34px; padding:0 7px; font-size:9px; }
+.terrain-worker-status { display:grid; gap:5px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.terrain-worker-status > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.terrain-worker-status b { color:var(--foreground); font-size:9px; text-transform:capitalize; }
+.terrain-worker-status span,.terrain-worker-status small { color:var(--muted-foreground); font-size:8px; }
+.terrain-worker-status progress { width:100%; height:6px; accent-color:var(--primary); }
+.terrain-worker-status p { margin:0; color:var(--muted-foreground); font-size:8px; line-height:1.4; }
+.terrain-worker-status.complete { border-color:color-mix(in srgb,var(--success) 40%,var(--border)); }
+.terrain-worker-status.failed,.terrain-worker-status.rejected { border-color:color-mix(in srgb,var(--destructive) 45%,var(--border)); }
+.terrain-worker-error { margin:0; color:var(--destructive); font-size:9px; line-height:1.4; }
+.terrain-worker-refresh { min-height:28px; justify-content:center; padding:0 8px; color:var(--primary); font-size:9px; }
