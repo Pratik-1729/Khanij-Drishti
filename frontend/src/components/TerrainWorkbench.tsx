@@ -113,7 +113,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [analysis, setAnalysis] = useState<TerrainAnalysis | null>(DEMO_ENABLED ? DEMO : null);
   const [mode, setMode] = useState<SurfaceMode>('change');
   const [exaggeration, setExaggeration] = useState(1.4);
-  const [baseLayer, setBaseLayer] = useState<'satellite' | 'theme'>('theme');
+  const [baseLayer, setBaseLayer] = useState<'satellite' | 'theme'>('satellite');
   const [showDem, setShowDem] = useState(true);
   const [opacity, setOpacity] = useState(0.9);
   const [mapError, setMapError] = useState('');

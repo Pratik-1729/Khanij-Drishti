@@ -52,18 +52,19 @@ export function MapView(p: Props) {
   useEffect(() => {
     if (!container.current) return;
     let viewer: Cesium.Viewer;
+    let cancelled = false;
     const onTileError = () => {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
       lastError.current = now;
-      handlers.current.onMapError('Map imagery or terrain is unavailable. Map overlays remain usable; check the network or switch basemaps.');
+      handlers.current.onMapError('Map imagery is unavailable. Map overlays remain usable; check the network or switch basemaps.');
     };
-    const globalTerrain = createGlobalTerrainProvider(() => {
-      if (viewerRef.current && !viewerRef.current.isDestroyed() && viewerRef.current.terrainProvider === globalTerrain) {
-        viewerRef.current.terrainProvider = new Cesium.EllipsoidTerrainProvider();
-      }
-      onTileError();
-    });
+    const onTerrainError = () => {
+      const now = Date.now();
+      if (now - lastError.current < 8000) return;
+      lastError.current = now;
+      handlers.current.onMapError('World elevation tiles failed; satellite imagery remains usable. Check that your ArcGIS key has Elevation service access.');
+    };
     try {
       viewer = new Cesium.Viewer(container.current, {
         animation: false,
@@ -77,7 +78,7 @@ export function MapView(p: Props) {
         sceneModePicker: false,
         selectionIndicator: false,
         timeline: false,
-        terrainProvider: globalTerrain,
+        terrainProvider: new Cesium.EllipsoidTerrainProvider(),
         skyBox: false,
         skyAtmosphere: false,
         requestRenderMode: false,
@@ -87,9 +88,19 @@ export function MapView(p: Props) {
       return;
     }
     viewerRef.current = viewer;
+    void createGlobalTerrainProvider().then((provider) => {
+      if (cancelled || viewer.isDestroyed()) return;
+      viewer.terrainProvider = provider;
+      provider.errorEvent.addEventListener(() => {
+        if (!cancelled && !viewer.isDestroyed() && viewer.terrainProvider === provider) {
+          viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+        }
+        onTerrainError();
+      });
+    }).catch(onTerrainError);
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(handlers.current.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(handlers.current.theme === 'dark' ? '#101214' : '#e9efeb');
-    viewer.scene.globe.enableLighting = false;
+    viewer.scene.globe.enableLighting = true;
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
     imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme, onTileError));
@@ -106,6 +117,7 @@ export function MapView(p: Props) {
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
     viewer.camera.setView({ destination: Cesium.Rectangle.fromDegrees(...INDIA) });
     return () => {
+      cancelled = true;
       resizeObserver.disconnect();
       click.destroy();
       if (!viewer.isDestroyed()) viewer.destroy();

@@ -5,7 +5,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 ARG VITE_TERRAIN_DEMO_ENABLED=true
+ARG VITE_ARCGIS_API_KEY
 ENV VITE_TERRAIN_DEMO_ENABLED=$VITE_TERRAIN_DEMO_ENABLED
+ENV VITE_ARCGIS_API_KEY=$VITE_ARCGIS_API_KEY
 RUN npm run build
 
 FROM nginx:1.27-alpine

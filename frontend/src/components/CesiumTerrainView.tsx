@@ -190,7 +190,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
-  const globalTerrainRef = useRef<ReturnType<typeof createGlobalTerrainProvider> | null>(null);
+  const globalTerrainRef = useRef<Cesium.TerrainProvider | null>(null);
   const [openTool, setOpenTool] = useState<'analysis' | 'map' | 'view' | 'export' | null>(null);
   const propsRef = useRef({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError });
   propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
@@ -201,19 +201,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
   useEffect(() => {
     if (!host.current) return;
     let viewer: Cesium.Viewer;
-    let globalTerrain: ReturnType<typeof createGlobalTerrainProvider>;
-    globalTerrain = createGlobalTerrainProvider(() => {
-      const activeViewer = viewerRef.current;
-      if (activeViewer && !activeViewer.isDestroyed() && activeViewer.terrainProvider === globalTerrain) {
-        activeViewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
-      }
-      const now = Date.now();
-      if (now - lastError.current >= 8000) {
-        lastError.current = now;
-        propsRef.current.onMapError('Global terrain tiles are unavailable. The 3D globe remains available; check the network.');
-      }
-    });
-    globalTerrainRef.current = globalTerrain;
+    let cancelled = false;
     try {
       viewer = new Cesium.Viewer(host.current, {
         animation: false,
@@ -227,7 +215,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         sceneModePicker: false,
         selectionIndicator: false,
         timeline: false,
-        terrainProvider: globalTerrain,
+        terrainProvider: new Cesium.EllipsoidTerrainProvider(),
         requestRenderMode: false,
       });
     } catch (error) {
@@ -235,9 +223,27 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       return;
     }
     viewerRef.current = viewer;
+    void createGlobalTerrainProvider().then((provider) => {
+      if (cancelled || viewer.isDestroyed()) return;
+      globalTerrainRef.current = provider;
+      if (!propsRef.current.analysis) viewer.terrainProvider = provider;
+      provider.errorEvent.addEventListener(() => {
+        if (cancelled || viewer.isDestroyed() || viewer.terrainProvider !== provider) return;
+        viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
+        const now = Date.now();
+        if (now - lastError.current >= 8000) {
+          lastError.current = now;
+          propsRef.current.onMapError('World elevation tiles failed; using a smooth globe. Check that your ArcGIS key has Elevation service access.');
+        }
+      });
+    }).catch(() => {
+      if (!cancelled && !viewer.isDestroyed()) {
+        propsRef.current.onMapError('3D terrain could not be initialized; the uploaded DEM workflow remains available.');
+      }
+    });
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(propsRef.current.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(propsRef.current.theme === 'dark' ? '#101214' : '#e9efeb');
-    viewer.scene.globe.enableLighting = false;
+    viewer.scene.globe.enableLighting = true;
     viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(79.63, 21.106, 9000),
       orientation: { heading: 0, pitch: Cesium.Math.toRadians(-45), roll: 0 },
@@ -260,6 +266,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     }
 
     return () => {
+      cancelled = true;
       resizeObserver.disconnect();
       if (!viewer.isDestroyed()) viewer.destroy();
       viewerRef.current = null;
