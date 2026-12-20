@@ -14,13 +14,13 @@ export default function App() {
   const [view, setView] = useState<AppView>('operations');
   const [search, setSearch] = useState('');
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('kd-theme') === 'dark' ? 'dark' : 'light');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed') !== 'false');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed-v2') === 'true');
 
   useEffect(() => {
     localStorage.setItem('kd-theme', theme);
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-  useEffect(() => { localStorage.setItem('kd-sidebar-collapsed', String(sidebarCollapsed)); }, [sidebarCollapsed]);
+  useEffect(() => { localStorage.setItem('kd-sidebar-collapsed-v2', String(sidebarCollapsed)); }, [sidebarCollapsed]);
 
   return (
     <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-theme={theme}>

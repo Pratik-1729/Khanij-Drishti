@@ -1152,3 +1152,63 @@ input[type="range"] { accent-color:var(--primary); }
   .overview-page .map-wrap { min-height:50vh; }
   .overview-page .side { height:48vh; min-height:340px; }
 }
+
+/* Keep the primary map and the site/alert queue fully visible in the workspace. */
+@media(min-width:851px) {
+  .app-sidebar { flex-basis:210px; padding:14px 11px 12px; }
+  .side-nav { gap:3px; }
+  .side-nav button { min-height:38px; gap:9px; padding:0 9px; font-size:11px; }
+  .workflow-strip { min-height:36px; padding:5px 16px; }
+  .workflow-strip ol { min-height:26px; }
+  .workflow-number { width:23px; height:23px; flex-basis:23px; }
+  .app-content.operations-content { display:flex; flex-direction:column; overflow:hidden; }
+  .overview-page { height:auto; min-height:0; flex:1; gap:8px; overflow:hidden; padding:11px 14px 12px; }
+  .overview-heading h1 { margin:1px 0 2px; font-size:22px; }
+  .overview-heading p { font-size:10px; }
+  .overview-heading .eyebrow { font-size:9px; }
+  .overview-metrics { gap:7px; }
+  .overview-metrics .metric-card { min-height:64px; gap:8px; padding:7px 9px; }
+  .metric-icon { width:29px; height:29px; }
+  .metric-copy strong { font-size:17px; }
+  .metric-copy > span { font-size:9px; }
+  .metric-copy small { font-size:8px; }
+  .sample-notice { min-height:30px; padding:5px 9px; font-size:9px; }
+  .overview-page .body { min-height:0; flex:1; grid-template-columns:minmax(270px,300px) minmax(0,1fr); gap:9px; }
+  .overview-page .side { order:1; min-height:0; }
+  .overview-page .map-wrap { order:2; min-height:0; }
+  .overview-page .area-filter { padding:8px 10px 7px; }
+  .overview-page .area-filter select { min-height:33px; }
+  .overview-page .panel-head { padding:9px 11px 7px; }
+  .overview-page .alert { padding:9px 10px; }
+  .overview-page .alerts { min-height:0; flex:1; overflow-y:auto; }
+}
+@media(max-width:850px) {
+  .app-sidebar { flex-basis:66px; }
+  .app-content.operations-content { display:block; overflow:auto; }
+  .overview-page { height:auto; min-height:0; overflow:visible; }
+  .overview-page .body { min-height:0; }
+}
+
+/* Compact the overview heading and KPI band to reserve more vertical space for the map. */
+@media(min-width:851px) {
+  .overview-page { gap:6px; }
+  .overview-heading { min-height:48px; }
+  .overview-heading .eyebrow { font-size:8px; letter-spacing:.09em; }
+  .overview-heading h1 { margin:0; font-size:19px; line-height:1.1; }
+  .overview-heading p { font-size:9px; line-height:1.25; }
+  .overview-heading-meta { gap:6px; }
+  .feed-status,.overview-scope { min-height:27px; padding:0 7px; font-size:8px; }
+  .feed-status svg,.overview-scope svg { width:13px; height:13px; }
+  .overview-metrics { gap:6px; }
+  .overview-page .overview-metrics .metric-card { min-height:54px; gap:7px; padding:5px 7px; border-radius:9px; }
+  .overview-page .metric-icon { width:25px; height:25px; border-radius:7px; }
+  .metric-icon svg { width:16px; height:16px; }
+  .overview-page .metric-copy { gap:0; line-height:1.1; }
+  .overview-page .metric-copy > span { font-size:8px; }
+  .overview-page .metric-copy strong { font-size:15px; line-height:1.1; }
+  .overview-page .metric-copy small { font-size:7px; line-height:1.1; }
+  .metrics-sample-tag { top:-6px; right:7px; padding:1px 5px; font-size:7px; }
+  .sample-notice { min-height:26px; gap:7px; padding:4px 8px; font-size:8px; line-height:1.2; }
+  .sample-notice > svg { width:14px; height:14px; }
+  .sample-notice strong { padding:2px 5px; font-size:7px; }
+}
