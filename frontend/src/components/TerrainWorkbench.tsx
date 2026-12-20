@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { BarChart3, Download, FileUp, Layers3, Mountain, RotateCcw, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BarChart3, Download, FileUp, Layers3, Mountain, RotateCcw, Trash2, X } from 'lucide-react';
 import { CesiumTerrainView } from './CesiumTerrainView';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Dialog';
@@ -110,6 +110,72 @@ function explainUploadError(status: number, detail?: string) {
   return `Processing failed (HTTP ${status}). Check the file and try again.`;
 }
 
+const TERRAIN_DB = 'khanijdrishti-terrain-cache';
+const TERRAIN_STORE = 'snapshots';
+const TERRAIN_SNAPSHOT_KEY = 'latest';
+type PersistedSourceAsset = NonNullable<TerrainAnalysis['source_assets']>[number];
+type TerrainSnapshot = {
+  analysis: TerrainAnalysis;
+  sources?: PersistedSourceAsset[];
+  mode: SurfaceMode;
+  analysisMode: 'pair' | 'single';
+  exaggeration: number;
+  baseLayer: 'satellite' | 'theme';
+  showDem: boolean;
+  opacity: number;
+  threshold: number;
+};
+
+let terrainDbPromise: Promise<IDBDatabase> | null = null;
+function openTerrainDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') return Promise.reject(new Error('Browser storage is unavailable.'));
+  if (!terrainDbPromise) {
+    terrainDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(TERRAIN_DB, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(TERRAIN_STORE)) request.result.createObjectStore(TERRAIN_STORE);
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error('Could not open browser storage.'));
+      request.onblocked = () => reject(new Error('Browser storage upgrade is blocked.'));
+    }).catch((error) => {
+      terrainDbPromise = null;
+      throw error;
+    });
+  }
+  return terrainDbPromise!;
+}
+
+async function readTerrainSnapshot(): Promise<TerrainSnapshot | null> {
+  const db = await openTerrainDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(TERRAIN_STORE, 'readonly').objectStore(TERRAIN_STORE).get(TERRAIN_SNAPSHOT_KEY);
+    request.onsuccess = () => resolve((request.result as TerrainSnapshot | undefined) ?? null);
+    request.onerror = () => reject(request.error ?? new Error('Could not restore the saved terrain preview.'));
+  });
+}
+
+async function writeTerrainSnapshot(snapshot: TerrainSnapshot): Promise<void> {
+  const db = await openTerrainDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(TERRAIN_STORE, 'readwrite');
+    transaction.objectStore(TERRAIN_STORE).put(snapshot, TERRAIN_SNAPSHOT_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('Could not save the terrain preview.'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('Saving the terrain preview was cancelled.'));
+  });
+}
+
+async function clearTerrainSnapshot(): Promise<void> {
+  const db = await openTerrainDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(TERRAIN_STORE, 'readwrite');
+    transaction.objectStore(TERRAIN_STORE).delete(TERRAIN_SNAPSHOT_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('Could not clear the saved terrain preview.'));
+  });
+}
+
 export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [analysis, setAnalysis] = useState<TerrainAnalysis | null>(DEMO_ENABLED ? DEMO : null);
   const [mode, setMode] = useState<SurfaceMode>('change');
@@ -124,6 +190,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [threshold, setThreshold] = useState(0.1);
   const [busy, setBusy] = useState(false);
+  const [deletingAssets, setDeletingAssets] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [message, setMessage] = useState(DEMO_ENABLED
     ? 'Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.'
@@ -132,6 +200,66 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [isDemo, setIsDemo] = useState(DEMO_ENABLED);
   const requestVersion = useRef(0);
 
+  useEffect(() => {
+    let active = true;
+    readTerrainSnapshot().then(async (saved) => {
+      if (!active || !saved) return;
+      setAnalysis({ ...saved.analysis, source_assets: saved.sources });
+      setMode(saved.mode);
+      setAnalysisMode(saved.analysisMode);
+      setExaggeration(saved.exaggeration);
+      setBaseLayer(saved.baseLayer);
+      setShowDem(saved.showDem);
+      setOpacity(saved.opacity);
+      setThreshold(saved.threshold);
+      setIsDemo(false);
+      setMessage('Restored your last processed terrain preview. Reconnecting to private source GeoTIFFs…');
+      setMessageKind('info');
+      if (!saved.sources?.length) {
+        setMessage('Restored the last processed terrain preview from this browser.');
+        return;
+      }
+      try {
+        const restoredFiles = await Promise.all(saved.sources.map(async (source) => {
+          const response = await fetch(`/api/assets/${encodeURIComponent(source.asset_id)}/content`, {
+            headers: { 'X-Asset-Token': source.access_token },
+          });
+          if (!response.ok) throw new Error(`Source restore failed (HTTP ${response.status}).`);
+          const blob = await response.blob();
+          return { source, file: new File([blob], source.filename, { type: blob.type || 'image/tiff' }) };
+        }));
+        if (!active) return;
+        if (saved.analysisMode === 'single') {
+          setSingleFile(restoredFiles[0]?.file ?? null);
+        } else {
+          setBeforeFile(restoredFiles.find(({ source }) => source.role === 'before')?.file ?? null);
+          setAfterFile(restoredFiles.find(({ source }) => source.role === 'after')?.file ?? null);
+        }
+        setMessage('Restored the terrain preview and its source GeoTIFF file(s) from private storage.');
+      } catch {
+        if (active) setMessage('Restored the terrain preview, but source files could not be fetched. Check API/MinIO availability or reselect the GeoTIFFs.');
+      }
+    }).catch(() => {
+      // Keep the normal demo/empty state if browser storage is unavailable.
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!analysis || isDemo) return;
+    const cachedAnalysis: TerrainAnalysis = { ...analysis, job_access_token: undefined, source_assets: undefined };
+    // Keep the returned per-asset capabilities locally so the private originals can be fetched after reload.
+    const sources = analysis.source_assets?.map((source) => ({ ...source }));
+    const timer = window.setTimeout(() => {
+      void writeTerrainSnapshot({ analysis: cachedAnalysis, sources, mode, analysisMode, exaggeration, baseLayer,
+        showDem, opacity, threshold }).catch(() => {
+        setMessage('Analysis is available, but this browser could not save it for restoration after reload.');
+        setMessageKind('error');
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [analysis, mode, analysisMode, exaggeration, baseLayer, showDem, opacity, threshold, isDemo]);
+
   const changedHa = useMemo(() => (analysis?.metrics.changed_area_m2 ?? 0) / 10000,
     [analysis?.metrics.changed_area_m2]);
   const metricsUnavailable = analysisMode === 'single' && !isDemo;
@@ -139,6 +267,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const fileLabel = (file: File | null) => file?.name ?? 'Choose GeoTIFF…';
   const markInputChanged = () => {
     requestVersion.current += 1;
+    void clearTerrainSnapshot().catch(() => undefined);
     setBusy(false);
     setAnalysis(null);
     setIsDemo(false);
@@ -176,9 +305,10 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       if (request !== requestVersion.current) return;
       if (!response.ok) throw new Error(explainUploadError(response.status, 'detail' in result ? result.detail : undefined));
       const processed = result as TerrainAnalysis;
+      const restoredMode: SurfaceMode = analysisMode === 'single' ? 'after' : 'change';
       setAnalysis(processed);
       setIsDemo(false);
-      setMode(analysisMode === 'single' ? 'after' : 'change');
+      setMode(restoredMode);
       const storedNote = processed.job_id ? ' Original source GeoTIFF stored privately.' : '';
       setMessage(analysisMode === 'single'
         ? `Terrain mesh ready. This single DEM preview does not estimate change or volume.${storedNote}`
@@ -216,6 +346,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
   const restoreDemo = () => {
     requestVersion.current += 1;
+    void clearTerrainSnapshot().catch(() => undefined);
     setBusy(false);
     setAnalysis(DEMO_ENABLED ? DEMO : null);
     setAnalysisMode('pair');
@@ -252,6 +383,41 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     URL.revokeObjectURL(url);
   };
 
+  const deleteUploadedSources = async () => {
+    const sources = analysis?.source_assets ?? [];
+    if (!sources.length) return;
+    setDeletingAssets(true);
+    try {
+      for (const source of sources) {
+        const response = await fetch(`/api/assets/${encodeURIComponent(source.asset_id)}`, {
+          method: 'DELETE', headers: { 'X-Asset-Token': source.access_token },
+        });
+        if (!response.ok) throw new Error(`Could not delete ${source.filename} (HTTP ${response.status}).`);
+      }
+      requestVersion.current += 1;
+      let cacheCleared = true;
+      try { await clearTerrainSnapshot(); } catch { cacheCleared = false; }
+      setSingleFile(null);
+      setBeforeFile(null);
+      setAfterFile(null);
+      setAnalysis(DEMO_ENABLED ? DEMO : null);
+      setIsDemo(DEMO_ENABLED);
+      setAnalysisMode('pair');
+      setMode('change');
+      setTaskDialogOpen(false);
+      setDeleteDialogOpen(false);
+      setMessage(cacheCleared
+        ? `Deleted ${sources.length} source GeoTIFF${sources.length === 1 ? '' : 's'} from private storage and cleared the uploaded preview.`
+        : 'Source GeoTIFFs were deleted from private storage, but the browser could not clear its local preview cache.');
+      setMessageKind(cacheCleared ? 'info' : 'error');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not delete the stored GeoTIFFs. Try again.');
+      setMessageKind('error');
+    } finally {
+      setDeletingAssets(false);
+    }
+  };
+
   return (
     <main className="terrain-studio" id="terrain-main" aria-label="Terrain evidence workspace">
       <div className="terrain-workspace">
@@ -265,8 +431,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <strong>No terrain loaded</strong>
               <span>Choose a single surface to build a mesh, or compare two surveys to review potential change.</span>
               <div className="empty-state-actions">
-                <Button variant="primary" onClick={() => openTaskDialog('pair')}>Compare pair</Button>
-                <Button variant="outline" onClick={() => openTaskDialog('single')}>Build one mesh</Button>
+                <Button variant="primary" onClick={() => openTaskDialog('pair')}>Compare two DEMs</Button>
+                <Button variant="outline" onClick={() => openTaskDialog('single')}>Single DEM mesh</Button>
               </div>
             </div>}
             {mapError && <div className="map-warning" role="status">{mapError}</div>}
@@ -287,9 +453,10 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           <section className="terrain-panel-section">
             <div className="terrain-panel-section-title"><span>01</span><b>Analysis task</b></div>
             <div className="terrain-panel-task-actions">
-              <Button variant={analysisMode === 'pair' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'pair'} onClick={() => openTaskDialog('pair')}>Compare pair</Button>
-              <Button variant={analysisMode === 'single' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'single'} onClick={() => openTaskDialog('single')}>Build one mesh</Button>
+              <Button variant={analysisMode === 'pair' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'pair'} onClick={() => openTaskDialog('pair')}>Compare two DEMs</Button>
+              <Button variant={analysisMode === 'single' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'single'} onClick={() => openTaskDialog('single')}>Single DEM mesh</Button>
             </div>
+            <p className="terrain-panel-hint">Compare two survey dates, or build a preview from one elevation file.</p>
           </section>
 
           <section className="terrain-panel-section">
@@ -298,7 +465,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               {(['change', 'after', 'before'] as SurfaceMode[]).map((value) => <Button key={value}
                 variant={mode === value ? 'primary' : 'outline'} aria-pressed={mode === value}
                 disabled={!analysis || (analysisMode === 'single' && value !== 'after')}
-                onClick={() => setMode(value)}>{value === 'change' ? 'Change heatmap' : value === 'after' ? 'After DEM' : 'Before DEM'}</Button>)}
+                aria-label={value === 'change' ? 'Show change heatmap' : value === 'after' ? 'Show after DEM' : 'Show before DEM'}
+                onClick={() => setMode(value)}>{value === 'change' ? 'Change' : value === 'after' ? 'After' : 'Before'}</Button>)}
             </div>
             <p className="terrain-panel-hint">{analysisMode === 'single' ? 'Single-surface tasks show the processed DEM.' : 'Compare cut/fill change or inspect either survey independently.'}</p>
           </section>
@@ -333,7 +501,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
             <div className="terrain-panel-export-actions">
               <Button variant="outline" disabled={!analysis} onClick={exportMesh}><Download size={14} /> Export GLB</Button>
               <Button variant="outline" disabled={!analysis} onClick={exportAnalysis}><Download size={14} /> Export JSON</Button>
-              {isDemo && <Button variant="ghost" onClick={restoreDemo}><RotateCcw size={14} /> Restore demo</Button>}
+              {isDemo && <Button variant="outline" className="restore-demo-button" onClick={restoreDemo}><RotateCcw size={14} /> Reset demo terrain</Button>}
+              {!isDemo && (analysis?.source_assets?.length ?? 0) > 0 && <Button variant="outline" className="delete-source-button"
+                onClick={() => setDeleteDialogOpen(true)}><Trash2 size={14} /> Delete uploaded DEMs</Button>}
             </div>
           </section>
         </aside>
@@ -345,13 +515,34 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         <div className={`terrain-message ${messageKind}`} role="status">{busy && <span className="spinner" />}{message}</div>
       </section>
 
+      <Dialog.Root open={deleteDialogOpen} onOpenChange={(open) => { if (!deletingAssets) setDeleteDialogOpen(open); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="ui-dialog-overlay" />
+          <Dialog.Content className="ui-dialog-content terrain-delete-dialog">
+            <div className="ui-dialog-header">
+              <div><Dialog.Title className="ui-dialog-title">Delete uploaded DEMs?</Dialog.Title>
+                <Dialog.Description className="ui-dialog-description">
+                  This permanently removes the original GeoTIFF{(analysis?.source_assets?.length ?? 0) === 1 ? '' : 's'} from private MinIO storage and clears the saved preview in this browser. Files on your computer are not affected.
+                </Dialog.Description></div>
+              <Dialog.Close className="ui-dialog-close" aria-label="Close" disabled={deletingAssets}><X size={17} /></Dialog.Close>
+            </div>
+            <div className="dialog-actions">
+              <Button variant="outline" disabled={deletingAssets} onClick={() => setDeleteDialogOpen(false)}>Cancel</Button>
+              <Button className="delete-source-confirm" disabled={deletingAssets} onClick={deleteUploadedSources}>
+                <Trash2 size={14} /> {deletingAssets ? 'Deleting…' : 'Delete permanently'}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
       <Dialog.Root open={taskDialogOpen} onOpenChange={setTaskDialogOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="ui-dialog-overlay" />
           <Dialog.Content className="ui-dialog-content terrain-task-dialog">
             <div className="ui-dialog-header">
               <div><Dialog.Title className="ui-dialog-title">Prepare terrain analysis</Dialog.Title>
-                <Dialog.Description className="ui-dialog-description">Files are processed for this preview; originals are not persisted by the current workflow.</Dialog.Description></div>
+                <Dialog.Description className="ui-dialog-description">Valid source GeoTIFFs are stored privately after successful processing. Keep your originals for your records.</Dialog.Description></div>
               <Dialog.Close className="ui-dialog-close" aria-label="Close"><X size={17} /></Dialog.Close>
             </div>
             <Tabs.Root className="analysis-mode" value={analysisMode} onValueChange={(value) => selectAnalysisMode(value as 'pair' | 'single')}>

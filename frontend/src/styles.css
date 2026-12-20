@@ -1212,3 +1212,59 @@ input[type="range"] { accent-color:var(--primary); }
   .sample-notice > svg { width:14px; height:14px; }
   .sample-notice strong { padding:2px 5px; font-size:7px; }
 }
+
+/* Terrain workspace: keep analysis controls on the left and the 3D scene on the right. */
+@media(min-width:901px) {
+  .terrain-workspace { grid-template-columns:minmax(290px,326px) minmax(0,1fr); }
+  .terrain-analysis-panel { grid-column:1; grid-row:1; }
+  .terrain-viewer-card { grid-column:2; grid-row:1; }
+}
+
+.delete-source-button { grid-column:1 / -1; justify-content:center!important; border-color:color-mix(in srgb,var(--destructive) 35%,var(--border))!important; color:var(--destructive)!important; }
+.delete-source-button:hover { border-color:var(--destructive)!important; background:color-mix(in srgb,var(--destructive) 8%,var(--card))!important; }
+.terrain-delete-dialog { width:min(420px,calc(100vw - 28px)); }
+.delete-source-confirm { border-color:var(--destructive)!important; color:#fff!important; background:var(--destructive)!important; }
+.delete-source-confirm:hover { filter:brightness(.92); }
+
+/* Terrain Analysis inspector: clearer hierarchy, touch targets, and compact task/view controls. */
+.terrain-analysis-panel { scrollbar-color:var(--border) transparent; scrollbar-width:thin; overscroll-behavior:contain; }
+.terrain-analysis-panel-header { position:sticky; top:0; z-index:5; min-height:66px; padding:12px 13px; background:var(--card); box-shadow:0 1px 0 var(--border); }
+.terrain-panel-title-copy h2 { font-size:16px; }
+.terrain-panel-title-copy p { font-size:9px; }
+.terrain-panel-status { flex:none; padding:5px 8px; font-size:9px; }
+.terrain-panel-status.ready { color:var(--success); background:color-mix(in srgb,var(--success) 12%,var(--card)); }
+.terrain-panel-section { gap:10px; padding:12px 13px; }
+.terrain-panel-section-title { gap:8px; }
+.terrain-panel-section-title > span { width:21px; height:21px; border-radius:7px; font-size:9px; }
+.terrain-panel-section-title > b { font-size:11px; }
+.terrain-panel-task-actions { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.terrain-panel-task-actions .ui-button { min-height:40px; justify-content:center; padding:0 8px; border-radius:9px; font-size:10px; line-height:1.2; text-align:center; white-space:normal; }
+.terrain-panel-hint { font-size:9px; line-height:1.45; }
+.terrain-panel-surface { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.terrain-panel-surface .ui-button { min-height:36px; padding:0 5px; border-radius:8px; font-size:10px; }
+.terrain-panel-surface .ui-button:last-child { grid-column:auto; }
+.terrain-panel-adjustments { gap:12px; }
+.terrain-panel-slider { gap:5px; font-size:10px; }
+.terrain-panel-slider b { font-size:10px; }
+.terrain-panel-slider .ui-slider { min-height:22px; }
+.terrain-panel-switch-row { min-height:40px; padding:1px 0; }
+.terrain-panel-switch-row > span { font-size:10px; }
+.terrain-panel-switch-row small { font-size:9px; }
+.terrain-panel-switch-row .ui-switch { width:38px; height:22px; }
+.terrain-panel-metrics { gap:7px; }
+.terrain-panel-metrics article { min-height:75px; gap:5px; padding:9px; border-radius:9px; }
+.terrain-panel-metrics article > span { font-size:9px; }
+.terrain-panel-metrics strong { font-size:17px; line-height:1.15; }
+.terrain-panel-metrics strong small { font-size:9px; }
+.terrain-panel-metrics em { font-size:8px; }
+.terrain-panel-quality { gap:8px; padding:9px; border-radius:9px; }
+.terrain-panel-quality p { font-size:9px; line-height:1.5; }
+.terrain-panel-export-actions { gap:7px; }
+.terrain-panel-export-actions .ui-button { min-height:36px; border-radius:8px; font-size:9px; }
+.terrain-panel-export-actions .restore-demo-button { grid-column:1 / -1; }
+.terrain-panel-export-actions .delete-source-button { grid-column:1 / -1; min-height:36px; }
+@media(max-width:620px) {
+  .terrain-panel-task-actions .ui-button { font-size:9px; }
+  .terrain-panel-surface .ui-button { min-height:34px; font-size:9px; }
+  .terrain-panel-metrics article { min-height:70px; }
+}

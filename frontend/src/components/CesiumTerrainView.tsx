@@ -34,6 +34,18 @@ function elevationSamples(analysis: TerrainAnalysis, mode: SurfaceMode) {
   return { source, min: values.length ? Math.min(...values) : 0, max: values.length ? Math.max(...values) : 1 };
 }
 
+function elevationRampColor(value: number, min: number, max: number): string {
+  const normalized = Math.max(0, Math.min(1, (value - min) / Math.max(max - min, 0.001)));
+  // Quantize the continuous ramp enough to keep Cesium's per-color batches bounded,
+  // without the six broad elevation bands that made the surface look like patches.
+  const levels = 96;
+  const scaled = Math.round(normalized * (levels - 1)) / (levels - 1) * (ELEVATION.length - 1);
+  const index = Math.min(ELEVATION.length - 2, Math.floor(scaled));
+  const low = Cesium.Color.fromCssColorString(ELEVATION[index]) ?? Cesium.Color.LIGHTGRAY;
+  const high = Cesium.Color.fromCssColorString(ELEVATION[index + 1]) ?? Cesium.Color.WHITE;
+  return Cesium.Color.lerp(low, high, scaled - index, new Cesium.Color()).toCssColorString();
+}
+
 function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number, col: number, elevationMin: number, elevationMax: number): string {
   const { grid } = analysis;
   if (mode === 'change') {
@@ -43,8 +55,11 @@ function safeCellColor(analysis: TerrainAnalysis, mode: SurfaceMode, row: number
     if (cut > 0.1) return CUT[Math.min(3, Math.floor(Math.log2(cut + 1)))];
     return '#778b76';
   }
-  const value = (mode === 'before' ? grid.before_elevation_m : grid.elevation_m)[row]?.[col] ?? elevationMin;
-  return ELEVATION[Math.min(ELEVATION.length - 1, Math.floor(((value - elevationMin) / Math.max(elevationMax - elevationMin, 0.001)) * ELEVATION.length))];
+  const source = mode === 'before' ? grid.before_elevation_m : grid.elevation_m;
+  const samples = [source[row]?.[col], source[row]?.[col + 1], source[row + 1]?.[col], source[row + 1]?.[col + 1]]
+    .filter((sample): sample is number => sample !== null && sample !== undefined && Number.isFinite(sample));
+  const value = samples.length ? samples.reduce((sum, sample) => sum + sample, 0) / samples.length : elevationMin;
+  return elevationRampColor(value, elevationMin, elevationMax);
 }
 
 /** Use the uploaded surface itself as local Cesium terrain, so imagery and mesh share heights. */
