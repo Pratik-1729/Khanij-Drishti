@@ -1,25 +1,28 @@
+import { AlertTriangle, BadgeCheck, FileCheck2, Mountain } from 'lucide-react';
 import type { Kpis } from '../api';
-import { fmtCrore, fmtInt } from '../format';
+import { fmtInt } from '../format';
 import { useI18n } from '../i18n';
 
 export function KpiStrip({ kpis }: { kpis: Kpis | null }) {
   const { t } = useI18n();
-  if (!kpis) return null;
+  if (!kpis) return <div className="overview-metrics" aria-label={t('loading_metrics')}>
+    {[0, 1, 2, 3].map((item) => <div className="metric-skeleton" key={item} />)}
+  </div>;
   const tiles = [
-    [t('kpi_alerts'), fmtInt(kpis.alerts_total)],
-    [t('kpi_verified'), kpis.verified_share == null ? '–' : `${Math.round(kpis.verified_share * 100)}%`],
-    [t('kpi_penalty'), fmtCrore(kpis.penalty_inr)],
-    [t('kpi_days'), kpis.median_days_activity_to_notice == null ? '–' : String(kpis.median_days_activity_to_notice)],
+    { label: t('kpi_alerts'), value: fmtInt(kpis.alerts_total), detail: t('records_in_scope'), icon: AlertTriangle, tone: 'warning' },
+    { label: t('kpi_verified'), value: fmtInt(kpis.alerts_verified), detail: t('status_from_sample'), icon: BadgeCheck, tone: 'success' },
+    { label: t('kpi_volume_review'), value: `${fmtInt(kpis.excess_volume_m3)} m³`, detail: t('preliminary_only'), icon: Mountain, tone: 'info' },
+    { label: t('kpi_notices'), value: fmtInt(kpis.notices_issued), detail: t('sample_records_only'), icon: FileCheck2, tone: 'neutral' },
   ];
   return (
-    <div className="kpis">
-      {tiles.map(([label, value]) => (
-        <div className="kpi" key={label}>
-          <div className="kpi-value">{value}</div>
-          <div className="kpi-label">{label}</div>
-        </div>
+    <div className="overview-metrics" aria-label={t('district_summary')}>
+      {tiles.map(({ label, value, detail, icon: Icon, tone }) => (
+        <article className="metric-card" key={label}>
+          <div className={`metric-icon ${tone}`}><Icon size={18} strokeWidth={1.9} /></div>
+          <div className="metric-copy"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>
+        </article>
       ))}
-      {kpis.simulated && <span className="tag sim kpi-tag">{t('simulated')}</span>}
+      {kpis.simulated && <span className="metrics-sample-tag">{t('sample_data')}</span>}
     </div>
   );
 }

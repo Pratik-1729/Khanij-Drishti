@@ -1,9 +1,14 @@
 import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
+import { useI18n } from '../i18n';
+import { Button } from './ui/Button';
+import { Slider } from './ui/Slider';
+import { Switch } from './ui/Switch';
 import type { SurfaceMode, TerrainAnalysis } from './TerrainWorkbench';
 
-type BaseLayer = 'satellite' | 'streets';
+type BaseLayer = 'satellite' | 'theme';
+type MapTheme = 'light' | 'dark';
 
 interface Props {
   analysis: TerrainAnalysis | null;
@@ -11,6 +16,7 @@ interface Props {
   exaggeration: number;
   opacity: number;
   baseLayer: BaseLayer;
+  theme: MapTheme;
   showDem: boolean;
   isDemo: boolean;
   onBasemapChange: (base: BaseLayer) => void;
@@ -161,24 +167,26 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
   });
 }
 
-function imageryProvider(base: BaseLayer, onError: () => void) {
+function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) {
+  const isSatellite = base === 'satellite';
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: base === 'streets'
-      ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-      : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    credit: base === 'streets' ? '© OpenStreetMap contributors' : 'Imagery © Esri',
-    maximumLevel: base === 'streets' ? 19 : 18,
+    url: isSatellite
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      : `https://basemaps.cartocdn.com/${theme === 'dark' ? 'dark_all' : 'light_all'}/{z}/{x}/{y}.png`,
+    credit: isSatellite ? 'Imagery © Esri' : '© OpenStreetMap contributors © CARTO',
+    maximumLevel: isSatellite ? 18 : 20,
   });
   provider.errorEvent.addEventListener(onError);
   return provider;
 }
 
-export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, showDem, isDemo,
+export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo,
   onBasemapChange, onShowDemChange, onOpacityChange, onMapError }: Props) {
+  const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
-  const propsRef = useRef({ analysis, mode, exaggeration, opacity, baseLayer, showDem, onMapError });
-  propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, showDem, onMapError };
+  const propsRef = useRef({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError });
+  propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
   const meshRef = useRef<Cesium.Primitive | null>(null);
   const imageryRef = useRef<Cesium.ImageryLayer | null>(null);
   const lastError = useRef(0);
@@ -207,7 +215,8 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       return;
     }
     viewerRef.current = viewer;
-    viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#d5e0df');
+    viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(propsRef.current.theme === 'dark' ? '#101214' : '#e9efeb');
+    viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(propsRef.current.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.globe.enableLighting = false;
     viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(79.63, 21.106, 9000),
@@ -224,7 +233,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         lastError.current = Date.now();
         propsRef.current.onMapError('Basemap tiles are unavailable. The elevation mesh remains visible; try switching the basemap or check the network.');
       };
-      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(propsRef.current.baseLayer, reportTileError));
+      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(propsRef.current.baseLayer, propsRef.current.theme, reportTileError));
       imageryRef.current.alpha = 1;
     } catch {
       handleError();
@@ -298,11 +307,13 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         lastError.current = Date.now();
         onMapError('Selected basemap tiles are unavailable. The elevation mesh remains visible; try the other basemap.');
       };
-      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(baseLayer, reportTileError));
+      viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(theme === 'dark' ? '#101214' : '#e9efeb');
+      viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(theme === 'dark' ? '#101214' : '#e9efeb');
+      imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(baseLayer, theme, reportTileError));
     } catch {
       onMapError('Selected basemap could not be initialized. Try the other basemap; your elevation mesh is still shown.');
     }
-  }, [baseLayer, onMapError]);
+  }, [baseLayer, theme, onMapError]);
 
   const setPitch = (pitch: number) => {
     const viewer = viewerRef.current;
@@ -316,24 +327,25 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
 
   return <div className="terrain-map-wrap" id="terrain-map-target">
     <div className="cesium-terrain-map" ref={host} aria-label="Interactive Cesium 3D elevation comparison scene. Use mouse or touch to pan, zoom, and rotate." role="region" tabIndex={0} />
-    <div className="map-control-stack" aria-label="Map display controls"
+    <div className="map-control-stack" aria-label={t('map_display_controls')}
       onPointerDown={(event) => event.stopPropagation()} onPointerMove={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}
       onMouseMove={(event) => event.stopPropagation()} onMouseUp={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()} onTouchMove={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
-      <div className="map-control-label">Basemap</div>
-      <div className="base-switch">
-        <button className={baseLayer === 'satellite' ? 'active' : ''} onClick={() => onBasemapChange('satellite')}>Satellite</button>
-        <button className={baseLayer === 'streets' ? 'active' : ''} onClick={() => onBasemapChange('streets')}>Street</button>
+      <div className="map-control-label">{t('basemap')}</div>
+      <div className="base-switch" role="group" aria-label={t('basemap')}>
+        <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} className={baseLayer === 'theme' ? 'active' : ''} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_theme')}</Button>
+        <Button variant={baseLayer === 'satellite' ? 'primary' : 'outline'} className={baseLayer === 'satellite' ? 'active' : ''} aria-pressed={baseLayer === 'satellite'} onClick={() => onBasemapChange('satellite')}>{t('basemap_satellite')}</Button>
       </div>
-      <label className="map-toggle"><input type="checkbox" checked={showDem} onChange={(event) => onShowDemChange(event.target.checked)} /> Analysis mesh overlay</label>
+      <span className="map-theme-note">{t('map_theme_follows_app')}</span>
+      <div className="map-toggle"><span>{t('analysis_mesh_overlay')}</span><Switch checked={showDem} onCheckedChange={onShowDemChange} aria-label={t('analysis_mesh_overlay')} /></div>
       <div className="pitch-switch">
-        <button onClick={() => setPitch(-90)}>Top view</button>
-        <button onClick={() => setPitch(-37)}>3D view</button>
+        <Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button>
+        <Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button>
       </div>
-      <label className="map-opacity">Mesh opacity <input aria-label="Mesh opacity" type="range" min="0.25" max="1" step="0.05" value={opacity} onChange={(event) => onOpacityChange(Number(event.target.value))} /></label>
-      <span className="map-terrain-source">{analysis ? 'Local 3D relief: current DEM/DSM' : 'Local terrain relief appears after DEM upload'}</span>
+      <label className="map-opacity"><span>{t('mesh_opacity')}</span><Slider aria-label={t('mesh_opacity')} min={0.25} max={1} step={0.05} value={[opacity]} onValueChange={(value) => onOpacityChange(value[0])} /></label>
+      <span className="map-terrain-source">{analysis ? t('local_relief_active') : t('local_relief_after_upload')}</span>
     </div>
     {isDemo && <span className="map-demo-tag">Illustrative synthetic DEM</span>}
   </div>;
