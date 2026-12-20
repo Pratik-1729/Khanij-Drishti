@@ -27,7 +27,7 @@ Keep `.env` private. The MinIO S3 endpoint is not published to the host; only th
 
 ## Phase 2: private source assets and persisted jobs
 
-Compose now includes a private MinIO service with a persistent `miniodata` volume, readiness check, and a development console bound to `127.0.0.1`. The API creates the configured bucket on startup. S3 credentials stay server-side; browser uploads go through FastAPI.
+Compose now includes a private S3-compatible MinIO service with a persistent `miniodata` volume and a development console bound to `127.0.0.1`. It uses Chainguard's publicly pullable MinIO image because the upstream Docker Hub and Quay images are no longer anonymously available; the volume initializer sets the non-root image's data-directory ownership. The API `/health` endpoint checks database and object storage readiness, and Compose waits for the API before starting the web container. The API creates the configured bucket on startup. S3 credentials stay server-side; browser uploads go through FastAPI.
 
 - `POST /assets` streams a GeoTIFF into private storage, computes SHA-256, records optional supplied metadata, and creates an ingest job.
 - `POST /terrain/mesh` and `POST /terrain/analyze` retain original GeoTIFFs when processing succeeds and create PostGIS asset/job records. Processing is still synchronous; RabbitMQ is Phase 3.

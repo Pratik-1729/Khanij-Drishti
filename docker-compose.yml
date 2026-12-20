@@ -20,22 +20,28 @@ services:
       timeout: 3s
       retries: 20
 
+  minio-volume-init:
+    image: busybox:1.37
+    user: "0:0"
+    volumes:
+      - miniodata:/data
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["if [ ! -e /data/.kd-minio-uid-65532 ]; then chown -R 65532:65532 /data && touch /data/.kd-minio-uid-65532; fi; chown 65532:65532 /data"]
+    restart: "no"
+
   minio:
-    image: quay.io/minio/minio:RELEASE.2025-02-07T23-21-09Z
+    image: cgr.dev/chainguard/minio:latest
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-kd_minio_admin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-this-local-dev-secret}
+    user: "65532:65532"
     volumes:
       - miniodata:/data
+    depends_on:
+      minio-volume-init: { condition: service_completed_successfully }
     # Keep the administration console local-only; the S3 API is internal to the Compose network.
     ports: ["127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"]
-    healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:9000/minio/health/live || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 10s
 
   api:
     build: ./api
@@ -56,7 +62,13 @@ services:
     ports: ["8000:8000"]
     depends_on:
       db: { condition: service_healthy }
-      minio: { condition: service_healthy }
+      minio: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
 
   web:
     build:
@@ -64,7 +76,8 @@ services:
       args:
         VITE_TERRAIN_DEMO_ENABLED: ${VITE_TERRAIN_DEMO_ENABLED:-true}
     ports: ["8080:80"]
-    depends_on: [api]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:
