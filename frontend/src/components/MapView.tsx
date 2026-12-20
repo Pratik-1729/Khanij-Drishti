@@ -5,7 +5,8 @@ import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson';
 import { fileUrl, type AlertProps, type AoiProps, type Layer, type PermitProps } from '../api';
 import { STATUS_COLOR } from '../format';
 
-export type Basemap = 'streets' | 'satellite';
+export type Basemap = 'theme' | 'satellite';
+export type MapTheme = 'light' | 'dark';
 export interface LayerToggles { aois: boolean; permits: boolean; alerts: boolean }
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
   alerts: FeatureCollection<Point, AlertProps> | null;
   imagery: Layer | null;
   basemap: Basemap;
+  theme: MapTheme;
   toggles: LayerToggles;
   selectedAlertId: string | null;
   selectedAoi: string | null;
@@ -24,13 +26,15 @@ interface Props {
 
 const INDIA: [number, number, number, number] = [68, 7, 97.5, 35.5];
 
-function baseProvider(base: Basemap) {
+function baseProvider(base: Basemap, theme: MapTheme) {
+  const isSatellite = base === 'satellite';
+  const url = isSatellite
+    ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+    : `https://basemaps.cartocdn.com/${theme === 'dark' ? 'dark_all' : 'light_all'}/{z}/{x}/{y}.png`;
   return new Cesium.UrlTemplateImageryProvider({
-    url: base === 'streets'
-      ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-      : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    credit: base === 'streets' ? '© OpenStreetMap contributors' : 'Imagery © Esri',
-    maximumLevel: base === 'streets' ? 19 : 18,
+    url,
+    credit: isSatellite ? 'Imagery © Esri' : '© OpenStreetMap contributors © CARTO',
+    maximumLevel: isSatellite ? 18 : 20,
   });
 }
 
@@ -74,11 +78,12 @@ export function MapView(p: Props) {
       return;
     }
     viewerRef.current = viewer;
-    viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#e5ecec');
+    viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(handlers.current.theme === 'dark' ? '#101214' : '#e9efeb');
+    viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(handlers.current.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.globe.enableLighting = false;
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap));
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme));
 
     const resizeObserver = new ResizeObserver(() => viewer.resize());
     resizeObserver.observe(container.current);
@@ -113,14 +118,16 @@ export function MapView(p: Props) {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     if (imageryRef.current) viewer.imageryLayers.remove(imageryRef.current, true);
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap));
+    viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
+    viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme));
     imageryRef.current.imageryProvider.errorEvent.addEventListener(() => {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
       lastError.current = now;
       p.onMapError('Basemap tiles are unavailable. AOI and alert overlays remain usable; try switching the basemap or check the network.');
     });
-  }, [p.basemap, p.onMapError]);
+  }, [p.basemap, p.theme, p.onMapError]);
 
   useEffect(() => {
     const viewer = viewerRef.current;

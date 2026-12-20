@@ -25,7 +25,7 @@ export function AlertList({ alerts, districts, filters, onFilters, selectedId, o
   return (
     <section className="alert-panel">
       <div className="panel-head">
-        <h2>{t('alert_queue')}</h2>
+        <div><h2>{t('alerts_for_review')}</h2><small className="queue-caution">{t('possible_activity')}</small></div>
         <span className="muted">{alerts.length} {t('count_shown')}</span>
       </div>
       <div className="filters">
@@ -62,8 +62,8 @@ export function AlertList({ alerts, districts, filters, onFilters, selectedId, o
                   {a.simulated && <span className="tag sim">{t('simulated')}</span>}
                 </span>
                 <span className="alert-nums">
-                  <span><small>{t('excess')}</small> {fmtInt(a.excess_volume_m3)} m³</span>
-                  <span><small>{t('penalty')}</small> {fmtCrore(a.penalty_estimate_inr)}</span>
+                  <span><small>{t('measured')}</small> {fmtInt(a.measured_volume_m3)} ± {fmtInt(a.measured_unc_m3_1sigma)} m³</span>
+                  <span><small>{t('indicative_estimate')}</small> {fmtCrore(a.penalty_estimate_inr)}</span>
                 </span>
                 <span className="alert-flags">
                   <span className="status" style={{ color: STATUS_COLOR[sk] }}>{t(`status_${sk}` as const)}</span>

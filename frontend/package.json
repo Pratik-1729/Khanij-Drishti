@@ -11,8 +11,12 @@
   "dependencies": {
     "@fontsource/noto-sans": "^5.3.1",
     "@fontsource/noto-sans-devanagari": "^5.3.2",
+    "@radix-ui/react-slider": "^1.7.1",
+    "@radix-ui/react-switch": "^1.4.6",
+    "@radix-ui/react-tabs": "^1.2.6",
     "@types/three": "^0.187.0",
     "cesium": "^1.148.1",
+    "lucide-react": "^0.468.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "three": "^0.187.0"

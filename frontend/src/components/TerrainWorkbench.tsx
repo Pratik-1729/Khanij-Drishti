@@ -1,5 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { CesiumTerrainView } from './CesiumTerrainView';
+import { Button } from './ui/Button';
+import { Slider } from './ui/Slider';
+import { Tabs } from './ui/Tabs';
 import { downloadTerrainGlb } from './terrainExport';
 
 export type SurfaceMode = 'change' | 'after' | 'before';
@@ -102,11 +105,11 @@ function explainUploadError(status: number, detail?: string) {
   return `Processing failed (HTTP ${status}). Check the file and try again.`;
 }
 
-export function TerrainWorkbench() {
+export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [analysis, setAnalysis] = useState<TerrainAnalysis | null>(DEMO_ENABLED ? DEMO : null);
   const [mode, setMode] = useState<SurfaceMode>('change');
   const [exaggeration, setExaggeration] = useState(1.4);
-  const [baseLayer, setBaseLayer] = useState<'satellite' | 'streets'>('satellite');
+  const [baseLayer, setBaseLayer] = useState<'satellite' | 'theme'>('theme');
   const [showDem, setShowDem] = useState(true);
   const [opacity, setOpacity] = useState(0.9);
   const [mapError, setMapError] = useState('');
@@ -244,22 +247,24 @@ export function TerrainWorkbench() {
           </div>
           <div className="workspace-actions">
             {analysis && <span className={isDemo ? 'data-badge demo' : 'data-badge real'}>{isDemo ? 'DEMO TERRAIN' : 'UPLOADED DEM'}</span>}
-            {DEMO_ENABLED && <button className="secondary-action" onClick={restoreDemo}>Reset demo</button>}
+            {DEMO_ENABLED && <Button variant="outline" className="secondary-action" onClick={restoreDemo}>Reset demo</Button>}
           </div>
         </div>
 
         <section className="viewer-card">
           <div className="viewer-toolbar">
             <div className="viewer-location">{analysis && <span className="live-dot" />}{!analysis ? 'No terrain loaded' : isDemo ? 'Synthetic test surface · 1.8 × 1.4 km' : 'Imported survey · local coordinate frame'}</div>
-            {analysis && <div className="view-switch" role="group" aria-label="Surface layer">
-              {(analysisMode === 'single' && !isDemo ? ['after'] as SurfaceMode[] : ['change', 'after', 'before'] as SurfaceMode[]).map((layer) => (
-                <button key={layer} className={mode === layer ? 'selected' : ''} onClick={() => setMode(layer)}>{analysisMode === 'single' && !isDemo ? 'DEM surface' : modeLabels[layer]}</button>
-              ))}
-            </div>}
+            {analysis && <Tabs.Root className="view-switch" value={mode} onValueChange={(value) => setMode(value as SurfaceMode)}>
+              <Tabs.List className="ui-tabs-list" aria-label="Surface layer">
+                {(analysisMode === 'single' && !isDemo ? ['after'] as SurfaceMode[] : ['change', 'after', 'before'] as SurfaceMode[]).map((layer) => (
+                  <Tabs.Trigger className="ui-tabs-trigger" key={layer} value={layer}>{analysisMode === 'single' && !isDemo ? 'DEM surface' : modeLabels[layer]}</Tabs.Trigger>
+                ))}
+              </Tabs.List>
+            </Tabs.Root>}
           </div>
           <div className="scene-wrap map-scene-wrap">
             <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
-              baseLayer={baseLayer} showDem={showDem} isDemo={isDemo}
+              baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo}
               onBasemapChange={setBaseLayer} onShowDemChange={setShowDem} onOpacityChange={setOpacity}
               onMapError={setMapError} />
             {!analysis && <div className="terrain-empty-state empty-overlay">
@@ -271,10 +276,10 @@ export function TerrainWorkbench() {
           <div className="viewer-footer">
             {analysis && <>
               {analysisMode === 'single' && !isDemo ? <div className="surface-legend-label">Elevation surface · metres</div> : <div className="color-legend"><span>Potential fill</span><i className="legend-gradient" /><span>Potential cut</span><small>Change depth · m</small></div>}
-              <label className="exaggeration-control">Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b>
-                <input type="range" min="0.6" max="2.5" step="0.1" value={exaggeration} onChange={(e) => setExaggeration(Number(e.target.value))} />
+              <label className="exaggeration-control"><span>Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b></span>
+                <Slider aria-label="Vertical exaggeration" min={0.6} max={2.5} step={0.1} value={[exaggeration]} onValueChange={(value) => setExaggeration(value[0])} />
               </label>
-              <div className="export-actions"><button className="export-action" onClick={exportMesh}>Export terrain GLB</button><button className="export-action" onClick={exportAnalysis}>Export analysis JSON</button></div>
+              <div className="export-actions"><Button variant="outline" className="export-action" onClick={exportMesh}>Export terrain GLB</Button><Button variant="outline" className="export-action" onClick={exportAnalysis}>Export analysis JSON</Button></div>
             </>}
           </div>
         </section>
@@ -290,10 +295,12 @@ export function TerrainWorkbench() {
 
       <aside className="terrain-inspector">
         <div className="inspector-title"><div><span className="eyebrow">ANALYSIS PANEL</span><h2>Survey inputs</h2></div><span className="inspector-icon">⌁</span></div>
-        <div className="analysis-mode" role="group" aria-label="DEM task">
-          <button className={analysisMode === 'pair' ? 'selected' : ''} onClick={() => selectAnalysisMode('pair')}>Compare pair</button>
-          <button className={analysisMode === 'single' ? 'selected' : ''} onClick={() => selectAnalysisMode('single')}>Build one mesh</button>
-        </div>
+        <Tabs.Root className="analysis-mode" value={analysisMode} onValueChange={(value) => selectAnalysisMode(value as 'pair' | 'single')}>
+          <Tabs.List className="ui-tabs-list" aria-label="DEM task">
+            <Tabs.Trigger className="ui-tabs-trigger" value="pair">Compare pair</Tabs.Trigger>
+            <Tabs.Trigger className="ui-tabs-trigger" value="single">Build one mesh</Tabs.Trigger>
+          </Tabs.List>
+        </Tabs.Root>
         <div className="input-pair">
           {analysisMode === 'single' ? (
             <label className="file-picker"><span className="file-step">DEM</span><span><b>Elevation surface</b><small>{fileLabel(singleFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setSingleFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
@@ -303,10 +310,10 @@ export function TerrainWorkbench() {
           </>}
         </div>
         {analysisMode === 'pair' && <div className="threshold-block"><div className="field-head"><span>Minimum change threshold</span><b>{threshold.toFixed(2)} m</b></div>
-          <input type="range" min="0" max="1" step="0.05" value={threshold} onChange={(e) => { setThreshold(Number(e.target.value)); markInputChanged(); }} />
+          <Slider aria-label="Minimum change threshold" min={0} max={1} step={0.05} value={[threshold]} onValueChange={(value) => { setThreshold(value[0]); markInputChanged(); }} />
           <small>Changes at or below this value are excluded from the cut/fill estimate.</small>
         </div>}
-        <button className="analyze-button" disabled={busy} onClick={runAnalysis}>{busy ? 'Processing DEM…' : analysisMode === 'single' ? 'Build terrain mesh' : 'Analyze terrain change'}<span>→</span></button>
+        <Button className="analyze-button" disabled={busy} onClick={runAnalysis}>{busy ? 'Processing DEM…' : analysisMode === 'single' ? 'Build terrain mesh' : 'Analyze terrain change'}<span>→</span></Button>
         <div className="input-guidance"><b>Input requirements</b><ul><li>GeoTIFF DEM/DSM only</li><li>Declared CRS; inputs are auto-reprojected to a local metre grid</li><li>Elevation values in metres; verify vertical units and datum</li>{analysisMode === 'pair' && <li>Common coverage and true survey co-registration</li>}<li>Single-band elevations with valid NoData masks</li><li>Up to 100 MB per file and 4 million cells</li></ul><p>LAS/LAZ point-cloud upload and processing are intentionally not supported.</p></div>
         {analysis && <div className="quality-card"><div className="quality-head"><span className="quality-check">✓</span><b>Quality &amp; limitations</b></div><p>{analysis.quality_note}</p><p>Potential change is an investigation cue, not proof of extraction. Survey accuracy, vertical datum, water level, vegetation and natural sediment movement need independent review.</p></div>}
         {analysis ? <div className="source-card"><span>ACTIVE GRID</span><b>{analysis.grid.width} × {analysis.grid.height} preview</b><small>{analysis.crs}</small><small>{analysis.metrics.valid_cells.toLocaleString('en-IN')} valid elevation cells</small></div>
