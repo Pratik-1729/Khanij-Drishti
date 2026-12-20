@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, LayoutDashboard, Mountain, ShieldCheck } from 'lucide-react';
+import { Activity, LayoutDashboard, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
@@ -14,30 +14,39 @@ export default function App() {
   const [view, setView] = useState<AppView>('operations');
   const [search, setSearch] = useState('');
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('kd-theme') === 'dark' ? 'dark' : 'light');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed') !== 'false');
 
   useEffect(() => {
     localStorage.setItem('kd-theme', theme);
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(() => { localStorage.setItem('kd-sidebar-collapsed', String(sidebarCollapsed)); }, [sidebarCollapsed]);
 
   return (
-    <div className="app-shell" data-theme={theme}>
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-theme={theme}>
       <a className="skip-link" href="#main-content">Skip to workspace</a>
       <aside className="app-sidebar" aria-label="Application navigation">
-        <a className="sidebar-brand" href="#main-content" aria-label="KhanijDrishti home">
-          <span className="brand-symbol"><Mountain size={21} strokeWidth={2.4} /></span>
-          <span className="sidebar-brand-copy"><strong>{t('app_title')}</strong><small>{t('app_subtitle')}</small></span>
-        </a>
+        <div className="sidebar-brand-row">
+          <a className="sidebar-brand" href="#main-content" aria-label="KhanijDrishti home">
+            <span className="brand-symbol"><Mountain size={21} strokeWidth={2.4} /></span>
+            <span className="sidebar-brand-copy"><strong>{t('app_title')}</strong><small>{t('app_subtitle')}</small></span>
+          </a>
+          <button className="sidebar-collapse-toggle" type="button" aria-label={sidebarCollapsed ? t('expand_sidebar') : t('collapse_sidebar')}
+            aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? t('expand_sidebar') : t('collapse_sidebar')}
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
+            {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        </div>
         <div className="jurisdiction-card">
           <span className="jurisdiction-icon"><ShieldCheck size={16} /></span>
           <span><small>{t('jurisdiction')}</small><strong>{t('maharashtra')}</strong></span>
         </div>
         <div className="sidebar-section-label">{t('workspace')}</div>
         <nav className="side-nav" aria-label={t('workspace')}>
-          <button type="button" className={view === 'operations' ? 'active' : ''} aria-current={view === 'operations' ? 'page' : undefined} onClick={() => setView('operations')}>
+          <button type="button" className={view === 'operations' ? 'active' : ''} aria-label={t('district_overview')} title={t('district_overview')} aria-current={view === 'operations' ? 'page' : undefined} onClick={() => setView('operations')}>
             <LayoutDashboard size={18} /><span>{t('district_overview')}</span>
           </button>
-          <button type="button" className={view === 'terrain' ? 'active' : ''} aria-current={view === 'terrain' ? 'page' : undefined} onClick={() => setView('terrain')}>
+          <button type="button" className={view === 'terrain' ? 'active' : ''} aria-label={t('terrain_evidence')} title={t('terrain_evidence')} aria-current={view === 'terrain' ? 'page' : undefined} onClick={() => setView('terrain')}>
             <Mountain size={18} /><span>{t('terrain_evidence')}</span>
           </button>
         </nav>
@@ -50,7 +59,7 @@ export default function App() {
         <TopBar role={role} onRole={setRole} view={view} theme={theme}
           onTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
           search={search} onSearch={setSearch} />
-        <div className="app-content" id="main-content" tabIndex={-1}>
+        <div className={`app-content ${view === 'terrain' ? 'terrain-content' : 'operations-content'}`} id="main-content" tabIndex={-1}>
           <WorkflowStepper view={view} />
           <Suspense fallback={<div className="terrain-loading">{t('loading_workspace')}</div>}>
             {view === 'terrain' ? <TerrainWorkbench theme={theme} /> : <OperationsDashboard search={search} theme={theme} />}

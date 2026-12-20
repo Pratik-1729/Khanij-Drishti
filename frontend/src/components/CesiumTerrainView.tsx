@@ -167,14 +167,24 @@ function makeMesh(analysis: TerrainAnalysis, mode: SurfaceMode, exaggeration: nu
   });
 }
 
+function darkReferenceProvider() {
+  return new Cesium.UrlTemplateImageryProvider({
+    url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+    credit: 'Labels © Esri',
+    maximumLevel: 19,
+  });
+}
+
 function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) {
   const isSatellite = base === 'satellite';
   const provider = new Cesium.UrlTemplateImageryProvider({
     url: isSatellite
       ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-      : `https://basemaps.cartocdn.com/${theme === 'dark' ? 'dark_all' : 'light_all'}/{z}/{x}/{y}.png`,
-    credit: isSatellite ? 'Imagery © Esri' : '© OpenStreetMap contributors © CARTO',
-    maximumLevel: isSatellite ? 18 : 20,
+      : theme === 'dark'
+        ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+        : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    credit: isSatellite ? 'Imagery © Esri' : 'Basemap © Esri',
+    maximumLevel: 19,
   });
   provider.errorEvent.addEventListener(onError);
   return provider;
@@ -189,6 +199,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
   propsRef.current = { analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, onMapError };
   const meshRef = useRef<Cesium.Primitive | null>(null);
   const imageryRef = useRef<Cesium.ImageryLayer | null>(null);
+  const darkReferenceRef = useRef<Cesium.ImageryLayer | null>(null);
   const lastError = useRef(0);
 
   useEffect(() => {
@@ -235,6 +246,9 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       };
       imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(propsRef.current.baseLayer, propsRef.current.theme, reportTileError));
       imageryRef.current.alpha = 1;
+      if (propsRef.current.baseLayer === 'theme' && propsRef.current.theme === 'dark') {
+        darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
+      }
     } catch {
       handleError();
     }
@@ -245,6 +259,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       viewerRef.current = null;
       meshRef.current = null;
       imageryRef.current = null;
+      darkReferenceRef.current = null;
     };
   }, [onMapError]);
 
@@ -302,6 +317,8 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     if (!viewer || viewer.isDestroyed()) return;
     try {
       if (imageryRef.current) viewer.imageryLayers.remove(imageryRef.current, true);
+      if (darkReferenceRef.current) viewer.imageryLayers.remove(darkReferenceRef.current, true);
+      darkReferenceRef.current = null;
       const reportTileError = () => {
         if (Date.now() - lastError.current < 8000) return;
         lastError.current = Date.now();
@@ -310,6 +327,9 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(theme === 'dark' ? '#101214' : '#e9efeb');
       viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(theme === 'dark' ? '#101214' : '#e9efeb');
       imageryRef.current = viewer.imageryLayers.addImageryProvider(imageryProvider(baseLayer, theme, reportTileError));
+      if (baseLayer === 'theme' && theme === 'dark') {
+        darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
+      }
     } catch {
       onMapError('Selected basemap could not be initialized. Try the other basemap; your elevation mesh is still shown.');
     }

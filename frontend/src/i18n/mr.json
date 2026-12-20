@@ -103,5 +103,15 @@
   "three_d_view": "३डी दृश्य",
   "mesh_opacity": "मेश अपारदर्शकता",
   "local_relief_active": "स्थानिक ३डी भू-उंची निवडलेल्या DEM/DSM वर आधारित आहे",
-  "local_relief_after_upload": "DEM अपलोडनंतर स्थानिक भूभाग दिसेल"
+  "local_relief_after_upload": "DEM अपलोडनंतर स्थानिक भूभाग दिसेल",
+  "expand_sidebar": "बाजूची सूची विस्तृत करा",
+  "collapse_sidebar": "बाजूची सूची लहान करा",
+  "filter_alerts": "सूचना फिल्टर करा",
+  "filters": "फिल्टर",
+  "clear_filters": "फिल्टर हटवा",
+  "done": "पूर्ण",
+  "close": "बंद करा",
+  "filter_dialog_description": "जिल्हा, स्थिती किंवा परवाना संदर्भानुसार पडताळणी यादी मर्यादित करा.",
+  "layers": "आच्छादने",
+  "map_layer_dialog_description": "नकाशा निवडा आणि नकाशा स्तर दाखवा किंवा लपवा."
 }

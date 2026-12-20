@@ -103,5 +103,15 @@
   "three_d_view": "3D view",
   "mesh_opacity": "Mesh opacity",
   "local_relief_active": "Local 3D relief uses the selected DEM/DSM",
-  "local_relief_after_upload": "Local terrain relief appears after DEM upload"
+  "local_relief_after_upload": "Local terrain relief appears after DEM upload",
+  "expand_sidebar": "Expand sidebar",
+  "collapse_sidebar": "Collapse sidebar",
+  "filter_alerts": "Filter alerts",
+  "filters": "Filters",
+  "clear_filters": "Clear filters",
+  "done": "Done",
+  "close": "Close",
+  "filter_dialog_description": "Narrow the review queue by district, status, or permit context.",
+  "layers": "Overlays",
+  "map_layer_dialog_description": "Choose a basemap and show or hide map overlays."
 }

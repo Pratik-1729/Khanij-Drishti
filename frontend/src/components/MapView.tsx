@@ -30,11 +30,21 @@ function baseProvider(base: Basemap, theme: MapTheme) {
   const isSatellite = base === 'satellite';
   const url = isSatellite
     ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-    : `https://basemaps.cartocdn.com/${theme === 'dark' ? 'dark_all' : 'light_all'}/{z}/{x}/{y}.png`;
+    : theme === 'dark'
+      ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
   return new Cesium.UrlTemplateImageryProvider({
     url,
-    credit: isSatellite ? 'Imagery © Esri' : '© OpenStreetMap contributors © CARTO',
-    maximumLevel: isSatellite ? 18 : 20,
+    credit: isSatellite ? 'Imagery © Esri' : 'Basemap © Esri',
+    maximumLevel: 19,
+  });
+}
+
+function darkReferenceProvider() {
+  return new Cesium.UrlTemplateImageryProvider({
+    url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+    credit: 'Labels © Esri',
+    maximumLevel: 19,
   });
 }
 
@@ -47,6 +57,7 @@ export function MapView(p: Props) {
   const container = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const imageryRef = useRef<Cesium.ImageryLayer | null>(null);
+  const darkReferenceRef = useRef<Cesium.ImageryLayer | null>(null);
   const selectedImageryRef = useRef<Cesium.ImageryLayer | null>(null);
   const handlers = useRef(p);
   handlers.current = p;
@@ -84,6 +95,9 @@ export function MapView(p: Props) {
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
     imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme));
+    if (handlers.current.basemap === 'theme' && handlers.current.theme === 'dark') {
+      darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
+    }
 
     const resizeObserver = new ResizeObserver(() => viewer.resize());
     resizeObserver.observe(container.current);
@@ -110,6 +124,7 @@ export function MapView(p: Props) {
       if (!viewer.isDestroyed()) viewer.destroy();
       viewerRef.current = null;
       imageryRef.current = null;
+      darkReferenceRef.current = null;
       selectedImageryRef.current = null;
     };
   }, [p.onMapError]);
@@ -118,9 +133,14 @@ export function MapView(p: Props) {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     if (imageryRef.current) viewer.imageryLayers.remove(imageryRef.current, true);
+    if (darkReferenceRef.current) viewer.imageryLayers.remove(darkReferenceRef.current, true);
+    darkReferenceRef.current = null;
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme));
+    if (p.basemap === 'theme' && p.theme === 'dark') {
+      darkReferenceRef.current = viewer.imageryLayers.addImageryProvider(darkReferenceProvider());
+    }
     imageryRef.current.imageryProvider.errorEvent.addEventListener(() => {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
