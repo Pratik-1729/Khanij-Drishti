@@ -450,6 +450,24 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
             <span className={`terrain-panel-status ${analysis ? 'ready' : 'empty'}`}>{analysis ? isDemo ? 'DEMO' : 'READY' : 'EMPTY'}</span>
           </header>
 
+          {isDemo && <div className="terrain-demo-upload-callout">
+            <div><b>Demo preview only</b><span>No uploaded GeoTIFF is loaded. Choose a workflow to add your own survey data.</span></div>
+            <div className="terrain-demo-upload-actions">
+              <Button variant="primary" onClick={() => openTaskDialog('single')}><FileUp size={14} /> Single DEM</Button>
+              <Button variant="outline" onClick={() => openTaskDialog('pair')}><Layers3 size={14} /> Compare 2 DEMs</Button>
+            </div>
+          </div>}
+          {!isDemo && (analysis?.source_assets?.length ?? 0) > 0 && <section className="terrain-source-manager" aria-label="Uploaded source files">
+            <div className="terrain-source-manager-heading"><b>Uploaded source GeoTIFFs</b><span>PRIVATE · MINIO</span></div>
+            <ul>{analysis!.source_assets!.map((source) => <li key={source.asset_id}>
+              <span>{source.role === 'before' ? 'Before' : source.role === 'after' ? 'After' : 'Surface'}</span>
+              <b title={source.filename}>{source.filename}</b>
+            </li>)}</ul>
+            <Button variant="outline" className="delete-source-button" onClick={() => setDeleteDialogOpen(true)}>
+              <Trash2 size={14} /> Delete uploaded DEMs
+            </Button>
+          </section>}
+
           <section className="terrain-panel-section">
             <div className="terrain-panel-section-title"><span>01</span><b>Analysis task</b></div>
             <div className="terrain-panel-task-actions">
@@ -502,8 +520,6 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <Button variant="outline" disabled={!analysis} onClick={exportMesh}><Download size={14} /> Export GLB</Button>
               <Button variant="outline" disabled={!analysis} onClick={exportAnalysis}><Download size={14} /> Export JSON</Button>
               {isDemo && <Button variant="outline" className="restore-demo-button" onClick={restoreDemo}><RotateCcw size={14} /> Reset demo terrain</Button>}
-              {!isDemo && (analysis?.source_assets?.length ?? 0) > 0 && <Button variant="outline" className="delete-source-button"
-                onClick={() => setDeleteDialogOpen(true)}><Trash2 size={14} /> Delete uploaded DEMs</Button>}
             </div>
           </section>
         </aside>
