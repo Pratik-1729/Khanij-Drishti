@@ -314,10 +314,44 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     setMessageKind('info');
     try {
       const response = await fetch(endpoint, { method: 'POST', body: form });
-      const result = await response.json() as TerrainAnalysis | { detail?: string };
+      const result = await response.json() as TerrainAnalysis & {
+        detail?: string; status?: string; message?: string;
+      };
       if (request !== requestVersion.current) return;
-      if (!response.ok) throw new Error(explainUploadError(response.status, 'detail' in result ? result.detail : undefined));
-      const processed = result as TerrainAnalysis;
+      if (!response.ok) throw new Error(explainUploadError(response.status, result.detail));
+      let processed = result as TerrainAnalysis;
+      if (analysisMode === 'pair' && result.status === 'queued' && result.job_id && result.job_access_token) {
+        const jobId = result.job_id;
+        const jobToken = result.job_access_token;
+        setMessage('Source GeoTIFFs stored. Waiting for the terrain worker…');
+        let latestStatus = 'queued';
+        let latestProgress = 5;
+        while (request === requestVersion.current && latestStatus !== 'complete') {
+          await new Promise((resolve) => window.setTimeout(resolve, 1000));
+          if (request !== requestVersion.current) return;
+          const statusResponse = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+            headers: { 'X-Job-Token': jobToken },
+          });
+          const status = await statusResponse.json() as {
+            status?: string; progress?: number; error_message?: string | null; detail?: string;
+          };
+          if (!statusResponse.ok) throw new Error(status.detail || `Could not read terrain job status (HTTP ${statusResponse.status}).`);
+          latestStatus = status.status ?? latestStatus;
+          latestProgress = status.progress ?? latestProgress;
+          if (latestStatus === 'failed' || latestStatus === 'rejected') {
+            throw new Error(status.error_message || `Terrain processing ${latestStatus}.`);
+          }
+          if (latestStatus === 'complete') break;
+          setMessage(`Terrain worker ${latestStatus} · ${latestProgress}% · keep this panel open to watch progress.`);
+        }
+        if (latestStatus !== 'complete') throw new Error(`Terrain job ${jobId} is still running. Reopen the task later to check its status.`);
+        const resultResponse = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/result`, {
+          headers: { 'X-Job-Token': jobToken },
+        });
+        const terrainResult = await resultResponse.json() as TerrainAnalysis & { detail?: string };
+        if (!resultResponse.ok) throw new Error(terrainResult.detail || `Could not load terrain result (HTTP ${resultResponse.status}).`);
+        processed = { ...terrainResult, job_id: jobId, job_access_token: jobToken, source_assets: result.source_assets };
+      }
       const restoredMode: SurfaceMode = analysisMode === 'single' ? 'after' : 'change';
       setAnalysis(processed);
       setIsDemo(false);

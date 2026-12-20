@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from typing import BinaryIO
 from uuid import UUID, uuid4
@@ -10,7 +11,7 @@ from psycopg.types.json import Jsonb
 
 from .config import ASSET_MAX_BYTES, ASSET_RETENTION_DAYS
 from .db import cursor, one, rows
-from .storage import put_asset, remove_object
+from .storage import get_object, put_asset, put_private_json, remove_object
 
 
 def _token_hash(token: str) -> str:
@@ -92,6 +93,44 @@ def finish_job(job_id: UUID, status: str, progress: int, result: dict | None = N
                WHERE job_id=%s""",
             (status, progress, Jsonb(result or {}), error_code, error_message, status, job_id),
         )
+
+
+def get_job_source_objects(job_id: UUID) -> dict[str, str]:
+    return {item["role"]: item["object_key"] for item in rows(
+        """SELECT ja.role, a.object_key FROM job_assets ja
+           JOIN assets a USING (asset_id)
+           WHERE ja.job_id=%s AND a.deleted_at IS NULL ORDER BY ja.ordinal""", (job_id,))}
+
+
+def store_job_result(job_id: UUID, result: dict) -> None:
+    object_key = f"derived/{job_id}/terrain-result.json"
+    payload = json.dumps(result, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    put_private_json(object_key, payload)
+    with cursor() as cur:
+        cur.execute(
+            """INSERT INTO job_results (job_id, object_key, content_type, retention_expires_at)
+               VALUES (%s,%s,'application/json',now() + (%s * interval '1 day'))
+               ON CONFLICT (job_id) DO UPDATE SET object_key=EXCLUDED.object_key,
+                 content_type=EXCLUDED.content_type, created_at=now(),
+                 retention_expires_at=EXCLUDED.retention_expires_at""",
+            (job_id, object_key, ASSET_RETENTION_DAYS))
+
+
+def get_job_result(job_id: UUID, token: str | None) -> dict | None:
+    record = one("SELECT access_token_hash FROM processing_jobs WHERE job_id=%s", (job_id,))
+    if not record:
+        return None
+    if not _matches_token(token, record["access_token_hash"]):
+        raise PermissionError("A valid job access token is required.")
+    result = one("SELECT object_key FROM job_results WHERE job_id=%s", (job_id,))
+    if not result:
+        return None
+    body = get_object(result["object_key"])
+    try:
+        return json.loads(body.read())
+    finally:
+        body.close()
+        body.release_conn()
 
 
 def update_job_asset_status(job_id: UUID, status: str) -> None:
@@ -190,4 +229,16 @@ def cleanup_expired_assets(limit: int = 200) -> dict:
             deleted += 1
         except Exception:
             failed += 1
-    return {"checked": len(expired), "deleted": deleted, "failed": failed}
+    expired_results = rows(
+        """SELECT job_id, object_key FROM job_results
+           WHERE retention_expires_at <= now()
+           ORDER BY retention_expires_at LIMIT %s""", (limit,))
+    for record in expired_results:
+        try:
+            remove_object(record["object_key"])
+            with cursor() as cur:
+                cur.execute("DELETE FROM job_results WHERE job_id=%s", (record["job_id"],))
+            deleted += 1
+        except Exception:
+            failed += 1
+    return {"checked": len(expired) + len(expired_results), "deleted": deleted, "failed": failed}

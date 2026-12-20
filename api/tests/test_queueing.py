@@ -1,10 +1,15 @@
 import unittest
 from uuid import uuid4
 
-from api.app.queueing import JobEnvelope
+from api.app.queueing import JobEnvelope, SUPPORTED_JOB_TYPES
 
 
 class JobEnvelopeTests(unittest.TestCase):
+    def test_terrain_comparison_is_registered_for_async_processing(self):
+        self.assertIn("terrain.compare", SUPPORTED_JOB_TYPES)
+        envelope = JobEnvelope.create(uuid4(), "terrain.compare")
+        self.assertEqual(JobEnvelope.decode(envelope.encode()).job_type, "terrain.compare")
+
     def test_envelope_round_trips_with_version_and_correlation(self):
         job_id = uuid4()
         envelope = JobEnvelope.create(job_id, "demo.noop")

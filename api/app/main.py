@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -24,7 +24,7 @@ from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
 from .migrations import apply_migrations
 from .storage import AssetTooLarge, ObjectStoreError, ensure_bucket, get_object, safe_filename
-from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
+from .terrain import TerrainInputError, build_dem_surface
 from .queueing import JobEnvelope, publish_envelope
 
 
@@ -295,7 +295,7 @@ async def terrain_mesh(dem: UploadFile = File(..., description="Single elevation
     return {**result, "job_id": str(job_id), "job_access_token": job_token, "source_assets": sources}
 
 
-@app.post("/terrain/analyze", summary="Compare two aligned DEM GeoTIFFs for Cesium terrain review")
+@app.post("/terrain/analyze", status_code=202, summary="Queue two DEM GeoTIFFs for asynchronous terrain comparison")
 async def terrain_analyze(
     before: UploadFile = File(..., description="Before-survey elevation GeoTIFF"),
     after: UploadFile = File(..., description="After-survey elevation GeoTIFF"),
@@ -308,28 +308,40 @@ async def terrain_analyze(
     after_bytes = await after.read(ASSET_MAX_BYTES + 1)
     if len(before_bytes) > ASSET_MAX_BYTES or len(after_bytes) > ASSET_MAX_BYTES:
         raise HTTPException(413, f"Each DEM upload must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
-    job_id, job_token = await run_in_threadpool(asset_store.create_job, "terrain.compare", {"min_change_m": min_change_m})
-    await run_in_threadpool(asset_store.finish_job, job_id, "processing", 25)
-    try:
-        result = await run_in_threadpool(analyze_dem_pair, before_bytes, after_bytes, min_change_m)
-    except TerrainInputError as exc:
-        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "invalid_geotiff_pair", str(exc))
-        raise HTTPException(422, str(exc)) from exc
-    except Exception:
-        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "terrain_processing_failed",
-                                "Could not process this elevation pair.")
-        raise
+    job_id, job_token = await run_in_threadpool(
+        asset_store.create_job, "terrain.compare", {"min_change_m": min_change_m})
     sources = await _persist_job_sources(job_id, [
         ("before", before, before_bytes, {}), ("after", after, after_bytes, {})], "dem")
-    await run_in_threadpool(asset_store.update_job_asset_status, job_id, "validated")
-    metrics = result.get("metrics", {})
-    await run_in_threadpool(asset_store.finish_job, job_id, "complete", 100,
-                            {"crs": result.get("crs"), "valid_cells": metrics.get("valid_cells"),
-                             "potential_removed_m3": metrics.get("potential_removed_m3"),
-                             "potential_fill_m3": metrics.get("potential_fill_m3")})
-    # Preserve original uploads and give each source an independent capability for authorized retrieval.
-    return {**result, "job_id": str(job_id), "job_access_token": job_token,
+    await run_in_threadpool(asset_store.finish_job, job_id, "queued", 5,
+                            {"message": "Source rasters stored; waiting for terrain worker."})
+    try:
+        await run_in_threadpool(publish_envelope, JobEnvelope.create(job_id, "terrain.compare"))
+    except Exception as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "queue_unavailable",
+                                "Terrain processing could not be queued. Source uploads are retained.")
+        logger.exception("Could not queue terrain comparison", extra={"job_id": str(job_id)})
+        raise HTTPException(503, "Terrain worker queue is unavailable. The source uploads were stored; retry the task.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "message": "Source rasters stored privately. Terrain comparison is queued.",
             "source_assets": [{"role": role, **source} for role, source in zip(("before", "after"), sources)]}
+
+
+@app.get("/jobs/{job_id}/result", summary="Fetch a completed terrain result using its bearer capability")
+def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-Token")):
+    try:
+        result = asset_store.get_job_result(job_id, job_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, "Private derived-result storage is temporarily unavailable.") from exc
+    if result is None:
+        job = asset_store.get_job(job_id, job_token)
+        if not job:
+            raise HTTPException(404, "Job not found.")
+        if job["status"] != "complete":
+            raise HTTPException(409, "Terrain result is not ready yet.")
+        raise HTTPException(404, "This job has no downloadable result.")
+    return JSONResponse(result)
 
 
 @app.get("/health")

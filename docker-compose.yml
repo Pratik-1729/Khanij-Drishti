@@ -94,6 +94,12 @@ services:
     build: ./api
     environment:
       DATABASE_URL: postgresql://khanij:${POSTGRES_PASSWORD:-khanij}@db:5432/khanij
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kd_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-this-local-dev-secret}
+      MINIO_BUCKET: ${MINIO_BUCKET:-khanij-assets}
+      MINIO_SECURE: "false"
+      ASSET_RETENTION_DAYS: ${ASSET_RETENTION_DAYS:-365}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-kd_worker}:${RABBITMQ_PASSWORD:-change-this-local-rabbit-secret}@rabbitmq:5672/%2F
     command: python -m app.worker
     depends_on:

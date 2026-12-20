@@ -13,10 +13,12 @@ from . import assets
 from .config import RABBITMQ_URL
 from .db import pool
 from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
+from .storage import get_object
+from .terrain import TerrainInputError, analyze_dem_pair
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("khanijdrishti.worker")
-WORKER_NAME = "phase3-demo-worker"
+WORKER_NAME = "phase3-terrain-worker"
 
 
 def claim_job(job_id: str, job_type: str) -> dict | None:
@@ -52,6 +54,39 @@ def retry_job(job_id: str, error: str) -> None:
                WHERE job_id=%s AND status IN ('validating','processing')""",
             (error[:1000], uuid.UUID(job_id)),
         )
+
+
+def _read_private_object(object_key: str) -> bytes:
+    body = get_object(object_key)
+    try:
+        return body.read()
+    finally:
+        body.close()
+        body.release_conn()
+
+
+def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
+    job_id = UUID(envelope.job_id)
+    sources = assets.get_job_source_objects(job_id)
+    if not {"before", "after"}.issubset(sources):
+        raise TerrainInputError("The job is missing one or both persisted source rasters.")
+    update_progress(envelope.job_id, 25, "validating")
+    before = _read_private_object(sources["before"])
+    after = _read_private_object(sources["after"])
+    update_progress(envelope.job_id, 45)
+    result = analyze_dem_pair(before, after, float(parameters.get("min_change_m", 0.1)))
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    assets.update_job_asset_status(job_id, "validated")
+    metrics = result.get("metrics", {})
+    assets.finish_job(job_id, "complete", 100, {
+        "crs": result.get("crs"), "valid_cells": metrics.get("valid_cells"),
+        "potential_removed_m3": metrics.get("potential_removed_m3"),
+        "potential_fill_m3": metrics.get("potential_fill_m3"),
+        "result_available": True,
+    })
+    logger.info("Terrain comparison completed", extra={"job_id": envelope.job_id,
+                "message_id": envelope.message_id})
 
 
 def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
@@ -101,7 +136,18 @@ def on_message(channel, method, properties, body: bytes) -> None:
     attempt = int(claimed["attempt_count"])
     max_attempts = int(claimed["max_attempts"])
     try:
-        run_demo_job(envelope, attempt, claimed["parameters"] or {})
+        parameters = claimed["parameters"] or {}
+        if envelope.job_type == "demo.noop":
+            run_demo_job(envelope, attempt, parameters)
+        elif envelope.job_type == "terrain.compare":
+            run_terrain_compare(envelope, parameters)
+        else:
+            raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
+        channel.basic_ack(delivery_tag=method.delivery_tag)
+    except TerrainInputError as exc:
+        logger.info("Terrain input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
+        assets.update_job_asset_status(UUID(envelope.job_id), "rejected")
+        assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, "invalid_geotiff_pair", str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as exc:
         logger.exception("Job attempt failed", extra={"job_id": envelope.job_id,

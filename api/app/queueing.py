@@ -20,6 +20,7 @@ MAIN_QUEUE = "kd.jobs.main"
 RETRY_QUEUE = "kd.jobs.retry.5s"
 DEAD_QUEUE = "kd.jobs.dead"
 ROUTING_KEY = "demo.noop"
+SUPPORTED_JOB_TYPES = {"demo.noop", "terrain.compare"}
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ def declare_topology(channel) -> None:
 
 def publish_envelope(envelope: JobEnvelope, destination: str = "main") -> None:
     """Publish a persistent envelope and wait for a broker confirm."""
-    if envelope.job_type != "demo.noop":
+    if envelope.job_type not in SUPPORTED_JOB_TYPES:
         raise ValueError(f"No queue route is registered for job type {envelope.job_type!r}.")
     parameters = pika.URLParameters(RABBITMQ_URL)
     parameters.connection_attempts = 3

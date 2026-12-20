@@ -101,6 +101,16 @@ def put_bytes(payload: bytes, filename: str, max_bytes: int) -> dict:
     return put_asset(io.BytesIO(payload), filename, "image/tiff", max_bytes)
 
 
+def put_private_json(object_key: str, payload: bytes) -> None:
+    try:
+        minio_client().put_object(
+            MINIO_BUCKET, object_key, io.BytesIO(payload), length=len(payload),
+            content_type="application/json", metadata={"private": "true"},
+        )
+    except Exception as exc:
+        raise ObjectStoreError("Could not store the derived terrain result.") from exc
+
+
 def get_object(object_key: str):
     return minio_client().get_object(MINIO_BUCKET, object_key)
 
