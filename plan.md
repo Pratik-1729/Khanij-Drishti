@@ -1,6 +1,6 @@
 # KhanijDrishti — End-to-End Implementation Plan
 
-**Status:** Phase 1 implementation in progress  
+**Status:** Phase 2 implementation in progress
 **Plan date:** 19 December 2026  
 **Scope:** Complete, reviewable officer workflow from loaded test data and geospatial uploads through change review, 3D terrain comparison, permit checks and case preparation.
 
@@ -339,7 +339,7 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 - After the user's uploaded ALOS TIFF was rejected for geographic CRS, the API was updated to auto-project single DEMs and align pairs on a common local UTM grid. Tests now cover geographic inputs, differing projected CRSs and shifted grids. The actual Tapi/Jalgaon ALOS TIFF now produces a 160 × 160 EPSG:32643 preview; an ALOS/Copernicus pair also prepares on a shared grid. These tests verify processing only—not vertical datum quality or legal volume accuracy.
 - Verification so far: frontend TypeScript/Vite production build passes; Vite served transformed Cesium modules and static worker assets; 10 API terrain tests pass; `git diff --check` passes. No visual browser/WebGL/provider run was available, and Docker/API integration was not tested. Cesium's static runtime assets add roughly 15 MB to the production distribution.
 
-**Still required for Phase 1 exit:** check the user's running sample API and both viewers in a real browser; confirm external imagery tile requests work and inspect AOI/alert geometry, georeferenced mesh orientation, camera framing and GPU stability; verify mobile and keyboard/screen-reader behavior. The bottom summary is implemented, but no interactive timeline has been built. Do not mark Phase 1 complete until the browser checks pass.
+**Phase 1 exit:** user confirmed that the browser review is complete and the updated experience is verified and working. The planned interactive timeline remains a later enhancement, not a Phase 1 blocker. External provider availability and deployment security remain operational prerequisites before production use.
 
 ### Phase 2 — Add MinIO and persisted asset/job records
 
@@ -349,6 +349,17 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 4. Add retention, deletion, backup and storage-pressure policy. Do not include large data binaries in Git.
 
 **Exit:** a sample asset survives service restart; hash and metadata match; unauthorised object access is denied.
+
+**Progress (19 December 2026):**
+
+- Added an internal-only MinIO service and persistent volume to Compose; the console is loopback-bound, the S3 API is not host-published, and API startup initializes a private bucket.
+- Added additive PostGIS migration `0001_asset_storage.sql` for assets, processing jobs, and job-to-asset links. The sample loader's destructive reset leaves these tables intact.
+- Added chunked SHA-256/MinIO source upload, generated object keys, file-size/type checks, metadata capture, one-time hashed access capabilities, API-proxied download, and capability-protected deletion.
+- Terrain mesh and compare requests now persist original GeoTIFFs after successful geospatial validation and record synchronous job outcomes; RabbitMQ/async processing remain Phase 3.
+- Added `.env.example`, private-storage setup and capability usage docs, a manual expired-object sweep command, and six storage utility tests. Local Python test suite passes (16 tests), API imports/routes load, the frontend production build passes, and Compose YAML parses.
+- Docker/Compose is not installed in this sandbox, so container startup, MinIO readiness, persistence across restart, and live object authorization still need runtime verification.
+
+**Remaining for Phase 2 exit:** run the Compose stack; upload a generated test GeoTIFF; verify bucket privacy, SHA-256/object roundtrip, job/asset token authorization, object deletion, and restart persistence; schedule the manual retention sweep and define/verify backup and restore. Development credentials are placeholders only; user authentication and role-based access are outside this POC capability-token layer.
 
 ### Phase 3 — Add RabbitMQ workers and status UI
 

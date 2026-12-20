@@ -20,11 +20,35 @@ services:
       timeout: 3s
       retries: 20
 
+  minio:
+    image: minio/minio:RELEASE.2025-02-07T23-21-09Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-kd_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-this-local-dev-secret}
+    volumes:
+      - miniodata:/data
+    # Keep the administration console local-only; the S3 API is internal to the Compose network.
+    ports: ["127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
   api:
     build: ./api
     environment:
       DATABASE_URL: postgresql://khanij:${POSTGRES_PASSWORD:-khanij}@db:5432/khanij
       DATA_DIR: /data
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kd_minio_admin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-this-local-dev-secret}
+      MINIO_BUCKET: ${MINIO_BUCKET:-khanij-assets}
+      MINIO_SECURE: "false"
+      ASSET_MAX_BYTES: ${ASSET_MAX_BYTES:-104857600}
+      ASSET_RETENTION_DAYS: ${ASSET_RETENTION_DAYS:-365}
     volumes:
       - ${DATA_DIR:-./data}:/data:ro   # filled by scripts/sync_data.ps1 (or .sh)
       - ./api/app:/srv/app             # live code reload while developing
@@ -32,6 +56,7 @@ services:
     ports: ["8000:8000"]
     depends_on:
       db: { condition: service_healthy }
+      minio: { condition: service_healthy }
 
   web:
     build:
@@ -43,3 +68,4 @@ services:
 
 volumes:
   pgdata:
+  miniodata:

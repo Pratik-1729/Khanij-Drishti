@@ -22,6 +22,9 @@ export interface TerrainGrid {
 }
 
 export interface TerrainAnalysis {
+  job_id?: string;
+  job_access_token?: string;
+  source_assets?: { asset_id: string; role?: string; filename: string; sha256: string; size_bytes: number; access_token: string }[];
   grid: TerrainGrid;
   metrics: {
     potential_removed_m3: number;
@@ -169,12 +172,14 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       const result = await response.json() as TerrainAnalysis | { detail?: string };
       if (request !== requestVersion.current) return;
       if (!response.ok) throw new Error(explainUploadError(response.status, 'detail' in result ? result.detail : undefined));
-      setAnalysis(result as TerrainAnalysis);
+      const processed = result as TerrainAnalysis;
+      setAnalysis(processed);
       setIsDemo(false);
       setMode(analysisMode === 'single' ? 'after' : 'change');
+      const storedNote = processed.job_id ? ' Original source GeoTIFF stored privately.' : '';
       setMessage(analysisMode === 'single'
-        ? 'Terrain mesh ready. This single DEM preview does not estimate change or volume.'
-        : 'Terrain comparison complete. Review the difference layer and quality notes before sharing.');
+        ? `Terrain mesh ready. This single DEM preview does not estimate change or volume.${storedNote}`
+        : `Terrain comparison complete. Review the difference layer and quality notes before sharing.${storedNote}`);
       setMessageKind('info');
       setTaskDialogOpen(false);
     } catch (error) {
@@ -233,7 +238,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
   const exportAnalysis = () => {
     if (!analysis) return;
-    const blob = new Blob([JSON.stringify(analysis, null, 2)], { type: 'application/json' });
+    const sanitized = { ...analysis, job_access_token: undefined,
+      source_assets: analysis.source_assets?.map((asset) => ({ ...asset, access_token: undefined })) };
+    const blob = new Blob([JSON.stringify(sanitized, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;

@@ -3,22 +3,43 @@
 Interactive docs: http://localhost:8000/docs
 """
 import json
+import time
 from contextlib import asynccontextmanager
+from datetime import date
+from io import BytesIO
 from typing import Optional
+from urllib.parse import quote
+from uuid import UUID
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from .config import DATA_DIR, SYNTH_DIR
+from . import assets as asset_store
+from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
+from .migrations import apply_migrations
+from .storage import AssetTooLarge, ObjectStoreError, ensure_bucket, get_object, safe_filename
 from .terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 
 
 @asynccontextmanager
 async def lifespan(_app):
     pool.open(wait=True, timeout=30)
+    apply_migrations()
+    last_error = None
+    for attempt in range(30):
+        try:
+            ensure_bucket()
+            break
+        except Exception as exc:
+            last_error = exc
+            if attempt == 29:
+                pool.close()
+                raise RuntimeError("Private MinIO bucket initialization failed.") from last_error
+            time.sleep(1)
     yield
     pool.close()
 
@@ -31,6 +52,51 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 # Images (quicklooks, figures, AI rasters) are served straight from the data folder.
 if DATA_DIR.is_dir():
     app.mount("/files", StaticFiles(directory=DATA_DIR), name="files")
+
+
+def _require_tiff(upload: UploadFile) -> str:
+    filename = safe_filename(upload.filename)
+    if not filename.lower().endswith((".tif", ".tiff")):
+        raise HTTPException(415, "Upload a GeoTIFF (.tif or .tiff). LAS/LAZ point clouds are not supported.")
+    return filename
+
+
+async def _persist_job_sources(job_id: UUID, sources: list[tuple[str, UploadFile, bytes, dict]], asset_type: str):
+    stored = []
+    try:
+        for ordinal, (role, upload, payload, metadata) in enumerate(sources):
+            item = await run_in_threadpool(
+                asset_store.store_asset_for_job, job_id, role, ordinal, BytesIO(payload),
+                upload.filename, asset_type, metadata)
+            stored.append(item)
+    except AssetTooLarge as exc:
+        await _purge_partial_sources(job_id, stored)
+        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "asset_too_large", str(exc))
+        raise HTTPException(413, str(exc)) from exc
+    except ValueError as exc:
+        await _purge_partial_sources(job_id, stored)
+        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "invalid_asset", str(exc))
+        raise HTTPException(422, str(exc)) from exc
+    except ObjectStoreError as exc:
+        await _purge_partial_sources(job_id, stored)
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "object_store_unavailable", str(exc))
+        raise HTTPException(503, str(exc)) from exc
+    except Exception:
+        await _purge_partial_sources(job_id, stored)
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "asset_persistence_failed",
+                                "Could not persist the uploaded source asset.")
+        raise
+    await run_in_threadpool(asset_store.finish_job, job_id, "processing", 45)
+    return stored
+
+
+async def _purge_partial_sources(job_id: UUID, stored: list[dict]):
+    if stored:
+        try:
+            await run_in_threadpool(asset_store.purge_job_assets, job_id)
+        except Exception:
+            # Keep records for manual recovery rather than masking the primary ingest error.
+            pass
 
 
 def _where(filters: dict):
@@ -51,51 +117,202 @@ def _where(filters: dict):
     return (" AND ".join(parts) or "TRUE"), params
 
 
-@app.post("/terrain/mesh", summary="Convert one DEM GeoTIFF into a Three.js-ready terrain grid")
-async def terrain_mesh(dem: UploadFile = File(..., description="Single elevation GeoTIFF")):
-    """Create a downsampled surface grid from one DEM; no change or volume is inferred."""
-    max_bytes = 100 * 1024 * 1024
-    dem_bytes = await dem.read(max_bytes + 1)
-    if len(dem_bytes) > max_bytes:
-        raise HTTPException(413, "DEM upload must be 100 MB or smaller.")
-    if dem.filename and not dem.filename.lower().endswith((".tif", ".tiff")):
-        raise HTTPException(415, "Upload a GeoTIFF DEM (.tif or .tiff). Point-cloud files are not supported.")
+@app.post("/assets", summary="Store a private GeoTIFF source asset and create an ingest record")
+async def upload_asset(
+    file: UploadFile = File(..., description="GeoTIFF source asset"),
+    asset_type: str = Form("dem", description="Asset classification: dem, dsm, imagery, or other"),
+    metadata_json: str = Form("{}", description="Optional JSON metadata: AOI, acquisition date, CRS and vertical reference"),
+):
+    filename = _require_tiff(file)
+    if asset_type not in {"dem", "dsm", "imagery", "other"}:
+        raise HTTPException(422, "asset_type must be dem, dsm, imagery, or other.")
     try:
-        return await run_in_threadpool(build_dem_surface, dem_bytes)
-    except TerrainInputError as exc:
+        metadata = json.loads(metadata_json)
+        if not isinstance(metadata, dict) or len(metadata_json) > 16_384:
+            raise ValueError
+        if metadata.get("acquisition_date"):
+            metadata["acquisition_date"] = date.fromisoformat(metadata["acquisition_date"]).isoformat()
+        for key in ("aoi_id", "crs", "vertical_units", "vertical_datum"):
+            if metadata.get(key) is not None and (not isinstance(metadata[key], str) or len(metadata[key]) > 200):
+                raise ValueError
+    except (ValueError, TypeError):
+        raise HTTPException(422, "metadata_json must be a small JSON object with a valid ISO acquisition_date.")
+
+    job_id, job_token = await run_in_threadpool(asset_store.create_job, "asset.ingest", metadata)
+    try:
+        asset = await run_in_threadpool(
+            asset_store.store_asset_for_job, job_id, "source", 0, file.file, filename, asset_type, metadata)
+        await run_in_threadpool(asset_store.finish_job, job_id, "complete", 100,
+                                {"asset_id": asset["asset_id"], "sha256": asset["sha256"]})
+    except AssetTooLarge as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "asset_too_large", str(exc))
+        raise HTTPException(413, str(exc)) from exc
+    except ValueError as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "invalid_asset", str(exc))
         raise HTTPException(422, str(exc)) from exc
+    except ObjectStoreError as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "object_store_unavailable", str(exc))
+        raise HTTPException(503, str(exc)) from exc
+    except Exception:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "asset_persistence_failed",
+                                "Could not persist the uploaded source asset.")
+        raise
+    return {
+        "job_id": str(job_id), "job_access_token": job_token, "status": "complete",
+        "asset": {key: value for key, value in asset.items() if key != "access_token"},
+        "asset_access_token": asset["access_token"],
+        "message": "Original GeoTIFF stored in private object storage; supplied metadata is unverified.",
+    }
 
 
-@app.post("/terrain/analyze", summary="Compare two aligned DEM GeoTIFFs for Three.js terrain review")
+@app.get("/assets/{asset_id}", summary="Read private asset metadata using its bearer capability")
+def asset_metadata(asset_id: UUID, asset_token: str | None = Header(None, alias="X-Asset-Token")):
+    try:
+        record = asset_store.get_asset(asset_id, asset_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    if not record:
+        raise HTTPException(404, "Asset not found.")
+    if record["deleted_at"] is not None:
+        raise HTTPException(410, "Asset has been deleted.")
+    return asset_store.public_asset(record)
+
+
+@app.get("/assets/{asset_id}/content", summary="Download a private source object through the API")
+def asset_content(asset_id: UUID, asset_token: str | None = Header(None, alias="X-Asset-Token")):
+    try:
+        record = asset_store.get_asset(asset_id, asset_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    if not record:
+        raise HTTPException(404, "Asset not found.")
+    if record["deleted_at"] is not None:
+        raise HTTPException(410, "Asset has been deleted.")
+    try:
+        body = get_object(record["object_key"])
+    except Exception as exc:
+        raise HTTPException(503, "Private asset storage is temporarily unavailable.") from exc
+
+    def chunks():
+        try:
+            while True:
+                block = body.read(1024 * 1024)
+                if not block:
+                    break
+                yield block
+        finally:
+            body.close()
+            body.release_conn()
+
+    name = safe_filename(record["original_filename"])
+    disposition = f"attachment; filename=\"elevation.tif\"; filename*=UTF-8''{quote(name)}"
+    return StreamingResponse(chunks(), media_type=record["media_type"], headers={
+        "Content-Disposition": disposition,
+        "Content-Length": str(record["size_bytes"]),
+        "X-Content-SHA256": record["sha256"].strip(),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })
+
+
+@app.delete("/assets/{asset_id}", status_code=204, summary="Delete a private source object with its access capability")
+def delete_asset(asset_id: UUID, asset_token: str | None = Header(None, alias="X-Asset-Token")):
+    try:
+        record = asset_store.get_asset(asset_id, asset_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    if not record:
+        raise HTTPException(404, "Asset not found.")
+    if record["deleted_at"] is None:
+        try:
+            asset_store.soft_delete_asset(record)
+        except Exception as exc:
+            raise HTTPException(503, "Could not delete the stored asset; retry later.") from exc
+    return None
+
+
+@app.get("/jobs/{job_id}", summary="Read persisted ingest/processing status using its bearer capability")
+def job_status(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-Token")):
+    try:
+        job = asset_store.get_job(job_id, job_token)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    if not job:
+        raise HTTPException(404, "Job not found.")
+    return job
+
+
+@app.post("/terrain/mesh", summary="Convert one DEM GeoTIFF into a Cesium terrain grid")
+async def terrain_mesh(dem: UploadFile = File(..., description="Single elevation GeoTIFF")):
+    """Persist one original DEM, then create a preview surface without inferring change."""
+    _require_tiff(dem)
+    dem_bytes = await dem.read(ASSET_MAX_BYTES + 1)
+    if len(dem_bytes) > ASSET_MAX_BYTES:
+        raise HTTPException(413, f"DEM upload must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
+    job_id, job_token = await run_in_threadpool(asset_store.create_job, "terrain.mesh", {})
+    await run_in_threadpool(asset_store.finish_job, job_id, "processing", 25)
+    try:
+        result = await run_in_threadpool(build_dem_surface, dem_bytes)
+    except TerrainInputError as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "invalid_geotiff", str(exc))
+        raise HTTPException(422, str(exc)) from exc
+    except Exception:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "terrain_processing_failed",
+                                "Could not process this elevation grid.")
+        raise
+    sources = await _persist_job_sources(job_id, [("dem", dem, dem_bytes, {})], "dem")
+    await run_in_threadpool(asset_store.update_job_asset_status, job_id, "validated")
+    await run_in_threadpool(asset_store.finish_job, job_id, "complete", 100,
+                            {"crs": result.get("crs"), "valid_cells": result.get("metrics", {}).get("valid_cells")})
+    return {**result, "job_id": str(job_id), "job_access_token": job_token, "source_assets": sources}
+
+
+@app.post("/terrain/analyze", summary="Compare two aligned DEM GeoTIFFs for Cesium terrain review")
 async def terrain_analyze(
     before: UploadFile = File(..., description="Before-survey elevation GeoTIFF"),
     after: UploadFile = File(..., description="After-survey elevation GeoTIFF"),
     min_change_m: float = Form(0.1, ge=0, le=10),
 ):
-    """Return a compact mesh grid and preliminary cut/fill metrics.
-
-    This endpoint accepts DEM/DSM GeoTIFFs only. LAS/LAZ point clouds are not
-    accepted or processed by this application.
-    """
-    max_bytes = 100 * 1024 * 1024
-    before_bytes = await before.read(max_bytes + 1)
-    after_bytes = await after.read(max_bytes + 1)
-    if len(before_bytes) > max_bytes or len(after_bytes) > max_bytes:
-        raise HTTPException(413, "Each DEM upload must be 100 MB or smaller.")
-    for upload in (before, after):
-        if upload.filename and not upload.filename.lower().endswith((".tif", ".tiff")):
-            raise HTTPException(415, "Upload GeoTIFF DEM files (.tif or .tiff). Point-cloud files are not supported.")
+    """Persist original GeoTIFFs, then return a preliminary aligned cut/fill preview."""
+    _require_tiff(before)
+    _require_tiff(after)
+    before_bytes = await before.read(ASSET_MAX_BYTES + 1)
+    after_bytes = await after.read(ASSET_MAX_BYTES + 1)
+    if len(before_bytes) > ASSET_MAX_BYTES or len(after_bytes) > ASSET_MAX_BYTES:
+        raise HTTPException(413, f"Each DEM upload must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
+    job_id, job_token = await run_in_threadpool(asset_store.create_job, "terrain.compare", {"min_change_m": min_change_m})
+    await run_in_threadpool(asset_store.finish_job, job_id, "processing", 25)
     try:
-        return await run_in_threadpool(analyze_dem_pair, before_bytes, after_bytes, min_change_m)
+        result = await run_in_threadpool(analyze_dem_pair, before_bytes, after_bytes, min_change_m)
     except TerrainInputError as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "rejected", 100, {}, "invalid_geotiff_pair", str(exc))
         raise HTTPException(422, str(exc)) from exc
+    except Exception:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "terrain_processing_failed",
+                                "Could not process this elevation pair.")
+        raise
+    sources = await _persist_job_sources(job_id, [
+        ("before", before, before_bytes, {}), ("after", after, after_bytes, {})], "dem")
+    await run_in_threadpool(asset_store.update_job_asset_status, job_id, "validated")
+    metrics = result.get("metrics", {})
+    await run_in_threadpool(asset_store.finish_job, job_id, "complete", 100,
+                            {"crs": result.get("crs"), "valid_cells": metrics.get("valid_cells"),
+                             "potential_removed_m3": metrics.get("potential_removed_m3"),
+                             "potential_fill_m3": metrics.get("potential_fill_m3")})
+    # Preserve original uploads and give each source an independent capability for authorized retrieval.
+    return {**result, "job_id": str(job_id), "job_access_token": job_token,
+            "source_assets": [{"role": role, **source} for role, source in zip(("before", "after"), sources)]}
 
 
 @app.get("/health")
 def health():
     r = one("SELECT (SELECT count(*) FROM alerts) AS alerts, (SELECT count(*) FROM permits) AS permits, "
             "(SELECT count(*) FROM layers) AS layers, postgis_version() AS postgis")
-    return {"status": "ok", **r}
+    try:
+        ensure_bucket()
+    except Exception as exc:
+        raise HTTPException(503, "Private object storage is unavailable.") from exc
+    return {"status": "ok", "object_storage": "ok", "asset_bucket": MINIO_BUCKET, **r}
 
 
 @app.get("/aois", summary="The 11 AOIs as polygons, with alert counts")

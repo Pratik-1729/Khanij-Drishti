@@ -1,4 +1,5 @@
--- KhanijDrishti PostGIS schema (Jensen-vdia Energies). Recreated by `python -m app.load`.
+-- Seeded operations schema (Jensen-vdia Energies); recreated by `python -m app.load`.
+-- Persistent asset/job tables are managed by additive SQL migrations under app/migrations/.
 CREATE EXTENSION IF NOT EXISTS postgis;
 
 DROP TABLE IF EXISTS cases, layers, block_monthly, mss_triggers, etp, detections, alerts, permits, aois CASCADE;

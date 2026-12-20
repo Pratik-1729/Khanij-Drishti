@@ -8,7 +8,7 @@ The terrain workflow accepts single-band GeoTIFF DEM/DSM data only. LAS/LAZ poin
 
 ## Run it (Docker, Windows + WSL2)
 
-You need Docker Desktop (WSL2 backend) and the data share mapped as **Z:** (`\\172.25.10.198\meg-nxt\Raj`).
+You need Docker Desktop (WSL2 backend) and the data share mapped as **Z:**. Copy `.env.example` to `.env` and replace its development placeholders with private secrets before starting Compose.
 
 ```powershell
 cd C:\Users\12411\Desktop\Khanij-Drishti
@@ -20,9 +20,21 @@ docker compose up --build
 |---|---|
 | Web app | http://localhost:8080 |
 | API docs | http://localhost:8000/docs |
-| PostGIS | `localhost:5432`, db/user/password `khanij` |
+| PostGIS | `localhost:5432`, database/user `khanij`; set `POSTGRES_PASSWORD` in `.env` |
+| MinIO Console | http://localhost:9001 (local-only; credentials are in `.env`) |
 
-The API loads the data on first start. To reload everything (before a rehearsal, or after new AI outputs): `scripts\reset_demo.ps1`.
+Keep `.env` private. The MinIO S3 endpoint is not published to the host; only the API container can reach it. The API loads sample data and applies additive PostGIS migrations on first start. To reload seeded sample tables, use `scripts\reset_demo.ps1`; asset/job tables are preserved.
+
+## Phase 2: private source assets and persisted jobs
+
+Compose now includes a private MinIO service with a persistent `miniodata` volume, readiness check, and a development console bound to `127.0.0.1`. The API creates the configured bucket on startup. S3 credentials stay server-side; browser uploads go through FastAPI.
+
+- `POST /assets` streams a GeoTIFF into private storage, computes SHA-256, records optional supplied metadata, and creates an ingest job.
+- `POST /terrain/mesh` and `POST /terrain/analyze` retain original GeoTIFFs when processing succeeds and create PostGIS asset/job records. Processing is still synchronous; RabbitMQ is Phase 3.
+- Upload responses reveal `asset_access_token` and `job_access_token` once; these are reusable bearer capabilities, so keep them private. Pass `X-Asset-Token` to `GET /assets/{asset_id}`, `GET /assets/{asset_id}/content`, or `DELETE /assets/{asset_id}`; pass `X-Job-Token` to `GET /jobs/{job_id}`. Only token hashes are stored. Direct bucket access is private.
+- `ASSET_MAX_BYTES` defaults to 100 MiB per asset. `ASSET_RETENTION_DAYS` defaults to 365 days and is recorded as an expiry on each asset. Run `docker compose exec api python -m app.cleanup_assets` to manually delete expired source objects; schedule this command at the deployment layer. The named volume persists across container recreation but is not a backup, and backup/restore automation is still pending.
+
+This POC has no user login or role-based authorization. Per-object capabilities restrict access in this prototype but are not a substitute for identity, audit policy, TLS, retention automation, or deployment security review. Replace all example secrets and configure backups before storing operational data.
 
 From a WSL shell instead: mount the share once (`sudo mkdir -p /mnt/z && sudo mount -t drvfs Z: /mnt/z`), then `scripts/sync_data.sh` and `docker compose up --build`.
 

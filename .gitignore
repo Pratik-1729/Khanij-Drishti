@@ -7,7 +7,10 @@ __pycache__/
 node_modules/
 frontend/dist/
 
-# Local project data and generated terrain analyses
+# Local secrets and project data
+.env
+.env.*
+!.env.example
 /data/
 *.terrain.json
 *.change.json
