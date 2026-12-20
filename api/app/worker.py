@@ -185,6 +185,7 @@ def run_terrain_mesh(envelope: JobEnvelope) -> None:
     metrics = result.get("metrics", {})
     assets.finish_job(job_id, "complete", 100, {
         "crs": result.get("crs"), "valid_cells": metrics.get("valid_cells"),
+        "quality": result.get("quality"), "provenance": result.get("provenance"),
         "result_available": True,
     })
     logger.info("Terrain mesh completed", extra={"job_id": envelope.job_id,
@@ -213,6 +214,7 @@ def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
         "crs": result.get("crs"), "valid_cells": metrics.get("valid_cells"),
         "potential_removed_m3": metrics.get("potential_removed_m3"),
         "potential_fill_m3": metrics.get("potential_fill_m3"),
+        "quality": result.get("quality"), "provenance": result.get("provenance"),
         "result_available": True,
     })
     logger.info("Terrain comparison completed", extra={"job_id": envelope.job_id,

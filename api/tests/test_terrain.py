@@ -8,7 +8,7 @@ from rasterio.warp import transform as warp_transform
 from api.app.terrain import TerrainInputError, analyze_dem_pair, build_dem_surface
 
 
-def make_dem(values, transform=None, crs="EPSG:32643"):
+def make_dem(values, transform=None, crs="EPSG:32643", units=None, vertical_datum=None):
     array = np.asarray(values, dtype="float32")
     with MemoryFile() as memory_file:
         with memory_file.open(
@@ -17,6 +17,10 @@ def make_dem(values, transform=None, crs="EPSG:32643"):
             transform=transform or from_origin(500000, 2100000, 2, 2), nodata=-9999,
         ) as dataset:
             dataset.write(array, 1)
+            if units:
+                dataset.update_tags(VERTICAL_UNITS=units)
+            if vertical_datum:
+                dataset.update_tags(VERTICAL_DATUM=vertical_datum)
         return memory_file.read()
 
 
@@ -74,6 +78,32 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(grid["change_m"][1][0], None)
         self.assertEqual(result["metrics"]["valid_cells"], 2)
 
+    def test_known_metre_units_and_matching_vertical_datum_are_reported(self):
+        before = make_dem([[10, 10], [10, 10]], units="metres", vertical_datum="EGM2008")
+        after = make_dem([[9, 9], [9, 9]], units="m", vertical_datum="EGM2008")
+        result = analyze_dem_pair(before, after)
+        self.assertTrue(result["quality"]["vertical_reference_verified"])
+        self.assertFalse(result["quality"]["volume_interpretation"]["can_interpret_as_surveyed_volume"])
+        self.assertIn("co-registration", result["quality"]["volume_interpretation"]["reasons"][0])
+
+    def test_different_vertical_datums_are_explicitly_gated(self):
+        before = make_dem([[10, 10], [10, 10]], units="m", vertical_datum="NAVD88")
+        after = make_dem([[9, 9], [9, 9]], units="m", vertical_datum="EGM2008")
+        result = analyze_dem_pair(before, after)
+        self.assertFalse(result["quality"]["vertical_reference_verified"])
+        self.assertTrue(any("datums differ" in reason for reason in result["quality"]["volume_interpretation"]["reasons"]))
+
+    def test_non_metre_vertical_units_are_rejected(self):
+        dem = make_dem([[10, 10], [10, 10]], units="feet")
+        with self.assertRaisesRegex(TerrainInputError, "Elevation units must be explicitly tagged in metres"):
+            build_dem_surface(dem)
+
+    def test_single_mesh_reports_source_nodata_and_vertical_reference(self):
+        result = build_dem_surface(make_dem([[10, -9999], [12, 13]]))
+        self.assertEqual(result["provenance"]["sources"][0]["nodata_cells"], 1)
+        self.assertEqual(result["quality"]["valid_fraction"], 0.75)
+        self.assertFalse(result["quality"]["vertical_reference_verified"])
+
     def test_invalid_geotiff_is_rejected(self):
         with self.assertRaisesRegex(TerrainInputError, "Could not read"):
             build_dem_surface(b"not a GeoTIFF")
@@ -93,7 +123,11 @@ class TerrainTests(unittest.TestCase):
         after = make_dem([[9] * 4] * 4, transform=from_origin(500001, 2100000, 2, 2))
         result = analyze_dem_pair(before, after)
         self.assertGreater(result["metrics"]["valid_cells"], 0)
-        self.assertTrue(result["quality_note"].startswith("Preliminary raster differencing."))
+        self.assertTrue(result["quality_note"].startswith("Preliminary raster differencing on a shared horizontal grid."))
+        self.assertTrue(result["provenance"]["reprojected_or_resampled"])
+        self.assertEqual(result["quality"]["common_valid_cells"], result["metrics"]["valid_cells"])
+        self.assertFalse(result["quality"]["volume_interpretation"]["can_interpret_as_surveyed_volume"])
+        self.assertTrue(any("Vertical datum" in reason for reason in result["quality"]["volume_interpretation"]["reasons"]))
 
     def test_geographic_crs_is_auto_reprojected_to_local_utm(self):
         dem = make_dem([[10, 11, 12], [12, 13, 14], [14, 15, 16]],

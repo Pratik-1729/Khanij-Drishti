@@ -1,6 +1,6 @@
 # KhanijDrishti — End-to-End Implementation Plan
 
-**Status:** Phase 3 implementation complete; live Compose verification pending (Phase 2 confirmed complete)
+**Status:** Phase 3 complete (user-verified in Compose); Phase 4 next (Phase 2 also confirmed complete)
 **Plan date:** 19 December 2026  
 **Scope:** Complete, reviewable officer workflow from loaded test data and geospatial uploads through change review, 3D terrain comparison, permit checks and case preparation.
 
@@ -387,9 +387,9 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 
 - The user supplied Compose logs confirming live broker authentication, `/jobs/demo` accepted, a normal job completed, and the simulated first-attempt failure was retried and completed on the next attempt. This verifies basic queue → worker → status UI flow and transient retry in the user's Compose environment.
 
-**Phase 3 implementation status:** complete. Live Compose acceptance remains with the user because this sandbox has no Docker daemon. Run `docs/phase3-verification.md` to validate queued mesh/compare, automatic and manual retry, dead lettering, cancellation/timeouts, API/worker restart recovery, duplicate delivery idempotency, and RabbitMQ outage indicators.
+**Phase 3 completion:** The user confirmed that all Compose verification checks are working, including queued terrain mesh/compare, retry and dead-letter paths, cancellation, worker/API recovery, duplicate-delivery handling, and RabbitMQ outage reporting. `docs/phase3-verification.md` records the repeatable test procedure.
 
-**Exit acceptance:** queued jobs survive API restart, failures are visible/retryable, cancellation and execution deadlines are reported, workers/broker outages are visible, and duplicate deliveries do not create duplicate derived assets.
+**Exit acceptance confirmed by user:** queued jobs survive API restart, failures are visible/retryable, cancellation and execution deadlines are reported, workers/broker outages are visible, and duplicate deliveries do not create duplicate derived assets.
 
 ### Phase 4 — DEM auto-reprojection and mesh-only vertical slice
 
@@ -400,9 +400,11 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 5. Maintain the CesiumJS viewer and georeferenced mesh layer introduced during Phase 1; add configurable production terrain/imagery providers only after provider terms, credentials and availability are verified. Keep the Cesium globe/basemap and uploaded analysis mesh separate.
 6. Gate quantitative volume display on CRS/grid/NoData/vertical-reference quality. Keep unknown-datum global DSM comparisons visual/preliminary.
 
-**Early implementation note:** steps 1–2 are implemented in `api/app/terrain.py`: geographic and differing projected inputs are reprojected to a local UTM CRS; pair inputs are resampled onto common overlapping bounds. Verified with 10 deterministic terrain tests plus the Tapi/Jalgaon ALOS single raster and ALOS/Copernicus pair. Full 33-file/22-pair mesh review, vertical-quality gating, MinIO/PostGIS persistence and browser-render verification remain open.
+**Implementation status:** automatic local UTM preparation, shared-grid overlap, single/paired georeferenced mesh-ready grids, vertical-reference quality gates, source/grid/NoData provenance, quality/metrics persistence (private result JSON plus PostGIS `processing_jobs.result_summary` JSONB), and the Cesium mesh/quality UI are implemented. Missing vertical units/datum or mismatched vertical datums keep volume interpretation explicitly preliminary; explicitly non-metre elevation units are rejected instead of being mislabelled as metres. Synthetic cut/fill, NoData, CRS, grid and vertical-reference fixtures are covered by API tests.
 
-**Exit:** all 33 repository TIFFs can be ingested and made into a mesh after auto-preparation; 22 adjacent-period pairs align and render; single DEMs never invent change; known synthetic volumes pass expected tolerances.
+**Local data acceptance:** `docs/phase4-tiff-review.md` records successful processing of all **33/33 TIFFs** and alignment/mesh-grid generation for **22/22 adjacent-period pairs**. Their source TIFFs have no reported vertical units or datum metadata, so their volume results remain preliminary. This batch validates server-side processing, not actual browser rendering. `docs/phase4-verification.md` provides the consolidated Compose/browser pass; Docker was unavailable in the sandbox, so deployed MinIO/PostGIS persistence and browser/WebGL rendering still need the user's live check.
+
+**Exit:** local server-side ingestion/preparation for 33 TIFFs, 22 adjacent pairs, single DEM non-change behavior, known synthetic volume tests, and preliminary-volume gating are verified. Final deployed storage/browser rendering check remains pending the consolidated live run.
 
 ### Phase 5 — RGB change detection
 

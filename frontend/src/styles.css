@@ -1259,6 +1259,11 @@ input[type="range"] { accent-color:var(--primary); }
 .terrain-panel-metrics em { font-size:8px; }
 .terrain-panel-quality { gap:8px; padding:9px; border-radius:9px; }
 .terrain-panel-quality p { font-size:9px; line-height:1.5; }
+.terrain-quality-details { display:grid; gap:7px; padding:8px; border:1px solid var(--border); border-radius:9px; background:var(--surface); }
+.terrain-quality-details summary { color:var(--foreground); cursor:pointer; font-size:9px; font-weight:700; }
+.terrain-quality-details > div { display:grid; gap:2px; }
+.terrain-quality-details b { color:var(--foreground); font-size:8px; }
+.terrain-quality-details span,.terrain-quality-details p { margin:0; color:var(--muted-foreground); font-size:8px; line-height:1.4; }
 .terrain-panel-export-actions { gap:7px; }
 .terrain-panel-export-actions .ui-button { min-height:36px; border-radius:8px; font-size:9px; }
 .terrain-panel-export-actions .restore-demo-button { grid-column:1 / -1; }

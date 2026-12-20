@@ -24,6 +24,28 @@ class TerrainInputError(ValueError):
     """Raised when a DEM is not safe or suitable for preview/analysis."""
 
 
+def _normalized_vertical_unit(value: str | None) -> str | None:
+    value = (value or "").strip().lower()
+    if value in {"m", "metre", "metres", "meter", "meters"}:
+        return "metres"
+    if value in {"ft", "foot", "feet", "us survey foot", "us_survey_foot"}:
+        return "feet"
+    return None
+
+
+def _vertical_metadata(dataset) -> dict[str, str | None]:
+    tags = {key.upper(): value.strip() for key, value in dataset.tags().items() if value}
+    units = None
+    if dataset.units and dataset.units[0]:
+        units = dataset.units[0]
+    units = units or next((tags[key] for key in ("VERTICAL_UNITS", "ELEVATION_UNITS", "UNITTYPE") if tags.get(key)), None)
+    datum = next((tags[key] for key in (
+        "VERTICAL_DATUM", "VERT_DATUM", "VERTICAL_REFERENCE", "VERT_DATUM_NAME",
+    ) if tags.get(key)), None)
+    return {"vertical_units": units, "normalized_vertical_units": _normalized_vertical_unit(units),
+            "vertical_datum": datum}
+
+
 def _open_raster(data: bytes):
     try:
         memory_file = MemoryFile(data)
@@ -31,6 +53,52 @@ def _open_raster(data: bytes):
         return dataset, memory_file
     except Exception as exc:
         raise TerrainInputError("Could not read this file as a raster DEM GeoTIFF.") from exc
+
+
+def _source_report(dataset) -> dict[str, Any]:
+    vertical = _vertical_metadata(dataset)
+    values = dataset.read(1, masked=True).astype("float64")
+    mask = ~np.ma.getmaskarray(values) & np.isfinite(values.filled(np.nan))
+    valid_cells = int(np.count_nonzero(mask))
+    total_cells = int(dataset.width * dataset.height)
+    nodata = dataset.nodata
+    nodata = float(nodata) if nodata is not None and math.isfinite(float(nodata)) else None
+    return {
+        "crs": dataset.crs.to_string() if dataset.crs else None,
+        "width": dataset.width,
+        "height": dataset.height,
+        "transform": list(dataset.transform)[:6],
+        "cell_count": total_cells,
+        "valid_cells": valid_cells,
+        "nodata_cells": total_cells - valid_cells,
+        "valid_fraction": round(valid_cells / total_cells, 6) if total_cells else 0,
+        "nodata_value": nodata,
+        **vertical,
+    }
+
+
+def _volume_quality(sources: list[dict[str, Any]], common_valid_cells: int | None = None,
+                    common_grid_cells: int | None = None, aligned: bool = True) -> dict[str, Any]:
+    reasons: list[str] = []
+    if not aligned:
+        reasons.append("Inputs are not confirmed on a common aligned grid.")
+    units = [source.get("normalized_vertical_units") for source in sources]
+    if any(unit != "metres" for unit in units):
+        reasons.append("Elevation units are missing or not verified as metres.")
+    datums = [source.get("vertical_datum") for source in sources]
+    if any(not datum for datum in datums):
+        reasons.append("Vertical datum is missing from one or more inputs.")
+    elif len({datum.strip().casefold() for datum in datums}) > 1:
+        reasons.append("Input vertical datums differ; convert to a common vertical reference.")
+    if common_valid_cells is not None and common_grid_cells:
+        fraction = common_valid_cells / common_grid_cells
+        if fraction < 0.95:
+            reasons.append(f"Only {fraction:.1%} of the common grid has valid cells in both inputs.")
+    return {
+        "status": "preliminary" if reasons else "review_required",
+        "can_interpret_as_surveyed_volume": False,
+        "reasons": reasons or ["Metadata checks passed, but co-registration and survey accuracy still require independent verification."],
+    }
 
 
 def _validate_dem(dataset) -> None:
@@ -42,9 +110,9 @@ def _validate_dem(dataset) -> None:
         raise TerrainInputError(f"Each DEM must contain no more than {MAX_CELLS:,} cells.")
     if dataset.crs is None:
         raise TerrainInputError("The DEM must define a coordinate reference system (CRS).")
-    vertical_units = dataset.units[0].lower() if dataset.units and dataset.units[0] else None
-    if vertical_units and vertical_units not in {"m", "metre", "metres", "meter", "meters"}:
-        raise TerrainInputError("Elevation values must be in metres. Convert vertical units before processing.")
+    vertical = _vertical_metadata(dataset)
+    if vertical["vertical_units"] and vertical["normalized_vertical_units"] != "metres":
+        raise TerrainInputError("Elevation units must be explicitly tagged in metres. Convert or clarify vertical units before processing.")
 
 
 def _has_metre_crs(dataset) -> bool:
@@ -182,6 +250,9 @@ def _read_pair(before_bytes: bytes, after_bytes: bytes):
     prepared_before, prepared_after = source_before, source_after
     prepared_memory: list[MemoryFile] = []
     try:
+        _validate_dem(source_before)
+        _validate_dem(source_after)
+        source_reports = [_source_report(source_before), _source_report(source_after)]
         prepared_before, prepared_after, prepared_memory = _prepare_pair(source_before, source_after)
         if prepared_memory:
             source_before.close()
@@ -197,7 +268,8 @@ def _read_pair(before_bytes: bytes, after_bytes: bytes):
                  & np.isfinite(before.filled(np.nan)) & np.isfinite(after.filled(np.nan)))
         if not np.any(valid):
             raise TerrainInputError("No overlapping valid elevation cells were found after reprojection.")
-        return prepared_before, prepared_after, before.filled(np.nan), after.filled(np.nan), valid, tuple(prepared_memory)
+        return (prepared_before, prepared_after, before.filled(np.nan), after.filled(np.nan), valid,
+                tuple(prepared_memory), source_reports)
     except Exception as exc:
         for dataset in (source_before, source_after, prepared_before, prepared_after):
             try:
@@ -254,6 +326,8 @@ def build_dem_surface(dem_bytes: bytes) -> dict[str, Any]:
     dataset = source
     aligned_memory = None
     try:
+        _validate_dem(source)
+        source_report = _source_report(source)
         dataset, aligned_memory = _prepare_single(source)
         if aligned_memory:
             source.close()
@@ -282,7 +356,17 @@ def build_dem_surface(dem_bytes: bytes) -> dict[str, Any]:
                         "pixel_area_m2": round(float(pixel_area), 6), "min_change_threshold_m": 0},
             "bounds": [float(bounds.left), float(bounds.bottom), float(bounds.right), float(bounds.top)],
             "crs": source_crs,
-            "quality_note": "Single DEM surface preview. The source was automatically placed on a projected metre grid when needed. Elevation units/datum are not inferred; verify the vertical reference before interpreting heights.",
+            "provenance": {"sources": [source_report], "prepared_crs": source_crs,
+                          "grid_width": dataset.width, "grid_height": dataset.height,
+                          "reprojected": source_report["crs"] != source_crs
+                              or source_report["width"] != dataset.width
+                              or source_report["height"] != dataset.height
+                              or source_report["transform"] != list(dataset.transform)[:6]},
+            "quality": {"no_data_cells": source_report["nodata_cells"],
+                        "valid_fraction": source_report["valid_fraction"],
+                        "vertical_reference_verified": bool(source_report["normalized_vertical_units"] == "metres" and source_report["vertical_datum"]),
+                        "volume_interpretation": _volume_quality([source_report])},
+            "quality_note": "Single DEM surface preview. Source CRS and NoData coverage are reported; horizontal reprojection never verifies elevation units or vertical datum. Confirm the vertical reference independently before interpreting heights.",
         }
     except TerrainInputError:
         raise
@@ -309,7 +393,7 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
     """
     if not 0 <= min_change_m <= 10:
         raise TerrainInputError("Minimum detectable change must be between 0 and 10 metres.")
-    before_ds, after_ds, before, after, valid, memory_files = _read_pair(before_bytes, after_bytes)
+    before_ds, after_ds, before, after, valid, memory_files, source_reports = _read_pair(before_bytes, after_bytes)
     try:
         diff = before - after
         positive = np.where(valid, np.maximum(diff - min_change_m, 0), 0)
@@ -359,7 +443,24 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
                         "min_change_threshold_m": min_change_m},
             "bounds": bounds_list,
             "crs": before_ds.crs.to_string(),
-            "quality_note": "Preliminary raster differencing. Inputs were automatically reprojected and placed on a common horizontal grid when needed. Grid alignment does not guarantee feature co-registration or resolve vertical units/datum; independent survey review is required before interpreting volume.",
+            "provenance": {"sources": source_reports, "prepared_crs": before_ds.crs.to_string(),
+                          "grid_width": before_ds.width, "grid_height": before_ds.height,
+                          "grid_transform": list(before_ds.transform)[:6],
+                          "reprojected_or_resampled": any(item["crs"] != before_ds.crs.to_string() for item in source_reports)
+                              or source_reports[0]["width"] != before_ds.width
+                              or source_reports[0]["height"] != before_ds.height
+                              or source_reports[0]["transform"] != list(before_ds.transform)[:6]
+                              or source_reports[1]["width"] != after_ds.width
+                              or source_reports[1]["height"] != after_ds.height
+                              or source_reports[1]["transform"] != list(after_ds.transform)[:6]},
+            "quality": {"common_grid_cells": int(valid.size),
+                        "common_valid_cells": int(np.count_nonzero(valid)),
+                        "common_valid_fraction": round(float(np.count_nonzero(valid) / valid.size), 6),
+                        "no_data_or_non_overlap_cells": int(valid.size - np.count_nonzero(valid)),
+                        "vertical_reference_verified": all(item["normalized_vertical_units"] == "metres" and item["vertical_datum"] for item in source_reports)
+                            and len({item["vertical_datum"].strip().casefold() for item in source_reports if item["vertical_datum"]}) == 1,
+                        "volume_interpretation": _volume_quality(source_reports, int(np.count_nonzero(valid)), int(valid.size))},
+            "quality_note": "Preliminary raster differencing on a shared horizontal grid. Volume interpretation is gated until vertical units/datum and co-registration are independently verified. Review source metadata and common-grid NoData/overlap quality before use.",
         }
     finally:
         before_ds.close()

@@ -40,6 +40,24 @@ export interface TerrainAnalysis {
   };
   crs: string;
   quality_note: string;
+  provenance?: {
+    prepared_crs: string;
+    grid_width: number;
+    grid_height: number;
+    reprojected_or_resampled?: boolean;
+    sources: { crs: string | null; width: number; height: number; valid_cells: number;
+      nodata_cells: number; valid_fraction: number; vertical_units: string | null;
+      vertical_datum: string | null }[];
+  };
+  quality?: {
+    common_grid_cells?: number;
+    common_valid_cells?: number;
+    common_valid_fraction?: number;
+    no_data_or_non_overlap_cells?: number;
+    valid_fraction?: number;
+    vertical_reference_verified: boolean;
+    volume_interpretation: { status: string; can_interpret_as_surveyed_volume: boolean; reasons: string[] };
+  };
 }
 
 function makeDemo(): TerrainAnalysis {
@@ -748,6 +766,16 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <article><span>Potential fill</span><strong>{analysis && !metricsUnavailable ? formatMetric(analysis.metrics.potential_fill_m3) : '—'}{analysis && !metricsUnavailable && <small>m³</small>}</strong><em>Reported separately</em></article>
             </div>
             <div className="terrain-panel-quality"><Layers3 size={15} /><p>{analysis?.quality_note ?? 'Process a GeoTIFF DEM or aligned before/after pair to populate terrain metrics.'}</p></div>
+            {analysis?.provenance && <details className="terrain-quality-details">
+              <summary>DEM metadata &amp; overlap quality</summary>
+              <div><b>Prepared grid</b><span>{analysis.provenance.prepared_crs} · {analysis.provenance.grid_width} × {analysis.provenance.grid_height} cells</span></div>
+              {analysis.provenance.sources.map((source, index) => <div key={`${source.crs}-${index}`}>
+                <b>{analysis.provenance!.sources.length > 1 ? (index === 0 ? 'Before' : 'After') : 'Source'} raster</b>
+                <span>{source.crs ?? 'Unknown CRS'} · {source.width} × {source.height} · {source.valid_fraction.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 })} valid · {source.vertical_units ?? 'units unknown'} · {source.vertical_datum ?? 'datum unknown'}</span>
+              </div>)}
+              {analysis.quality?.common_valid_fraction !== undefined && <div><b>Common valid overlap</b><span>{analysis.quality.common_valid_fraction.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 })} · {analysis.quality.common_valid_cells?.toLocaleString()} of {analysis.quality.common_grid_cells?.toLocaleString()} cells</span></div>}
+              {analysis.quality?.volume_interpretation.reasons.map((reason) => <p key={reason}>{reason}</p>)}
+            </details>}
           </section>
 
           <section className="terrain-panel-section terrain-panel-export">
