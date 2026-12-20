@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Download, FileUp, Layers3, Mountain, RotateCcw, Trash2, X } from 'lucide-react';
+import { BarChart3, Download, FileUp, Layers3, LoaderCircle, Mountain, RotateCcw, Trash2, X } from 'lucide-react';
 import { CesiumTerrainView } from './CesiumTerrainView';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Dialog';
@@ -177,6 +177,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [beforeFile, setBeforeFile] = useState<File | null>(null);
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [threshold, setThreshold] = useState(0.1);
+  const [inputsDirty, setInputsDirty] = useState(false);
+  const [analysisProgress, setAnalysisProgress] = useState<number | null>(null);
+  const [analysisStage, setAnalysisStage] = useState('');
   const [minRegionAreaHa, setMinRegionAreaHa] = useState(0.1);
   const [minRegionExcessDepth, setMinRegionExcessDepth] = useState(0.1);
   const [regionFocus, setRegionFocus] = useState<{ longitude: number; latitude: number; height: number; key: number } | null>(null);
@@ -196,6 +199,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const [messageKind, setMessageKind] = useState<'info' | 'error'>('info');
   const [isDemo, setIsDemo] = useState(DEMO_ENABLED);
   const requestVersion = useRef(0);
+  const requestController = useRef<AbortController | null>(null);
+
+  useEffect(() => () => requestController.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
@@ -219,6 +225,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     readTerrainSnapshot().then(async (saved) => {
       if (!active || !saved) return;
       setAnalysis({ ...saved.analysis, source_assets: saved.sources });
+      setInputsDirty(false);
       setMode(saved.mode);
       setAnalysisMode(saved.analysisMode);
       setExaggeration(saved.exaggeration);
@@ -260,7 +267,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   }, []);
 
   useEffect(() => {
-    if (!analysis || isDemo) return;
+    if (!analysis || isDemo || inputsDirty) return;
     const cachedAnalysis: TerrainAnalysis = { ...analysis, job_access_token: undefined, source_assets: undefined };
     // Keep the returned per-asset capabilities locally so the private originals can be fetched after reload.
     const sources = analysis.source_assets?.map((source) => ({ ...source }));
@@ -272,7 +279,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [analysis, mode, analysisMode, exaggeration, baseLayer, showDem, opacity, threshold, isDemo]);
+  }, [analysis, mode, analysisMode, exaggeration, baseLayer, showDem, opacity, threshold, isDemo, inputsDirty]);
 
   const changedHa = useMemo(() => (analysis?.metrics.changed_area_m2 ?? 0) / 10000,
     [analysis?.metrics.changed_area_m2]);
@@ -291,13 +298,29 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const metricsUnavailable = analysisMode === 'single' && !isDemo;
   const formatMetric = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 0 });
   const fileLabel = (file: File | null) => file?.name ?? 'Choose GeoTIFF…';
+  const selectTerrainFile = (file: File | undefined, update: (value: File) => void) => {
+    if (!file) return;
+    if (file.size > 100 * 1024 * 1024) {
+      setMessage(`${file.name} is larger than the 100 MB per-file limit. Choose a smaller GeoTIFF.`);
+      setMessageKind('error');
+      return;
+    }
+    update(file);
+    markInputChanged();
+  };
+  const selectedFileCount = analysisMode === 'single'
+    ? Number(!!singleFile) : Number(!!beforeFile) + Number(!!afterFile);
+  const requiredFileCount = analysisMode === 'single' ? 1 : 2;
+  const allRequiredFilesSelected = selectedFileCount === requiredFileCount;
   const markInputChanged = () => {
     requestVersion.current += 1;
-    void clearTerrainSnapshot().catch(() => undefined);
+    requestController.current?.abort();
+    requestController.current = null;
     setBusy(false);
-    setAnalysis(null);
-    setIsDemo(false);
-    setMessage('Input changed. Run the selected terrain task to create a fresh result.');
+    setAnalysisProgress(null);
+    setAnalysisStage('');
+    setInputsDirty(true);
+    setMessage('Input changed. The current preview stays visible until a new analysis completes.');
     setMessageKind('info');
   };
 
@@ -313,6 +336,9 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       return;
     }
     const request = ++requestVersion.current;
+    const controller = new AbortController();
+    requestController.current?.abort();
+    requestController.current = controller;
     const form = new FormData();
     const endpoint = analysisMode === 'single' ? '/api/terrain/mesh' : '/api/terrain/analyze';
     if (analysisMode === 'single') {
@@ -323,10 +349,12 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       form.append('min_change_m', String(threshold));
     }
     setBusy(true);
+    setAnalysisProgress(null);
+    setAnalysisStage('Uploading source GeoTIFFs and preparing terrain…');
     setMessage(analysisMode === 'single' ? 'Uploading the DEM and queueing terrain mesh generation…' : 'Uploading both DEMs and queueing terrain comparison…');
     setMessageKind('info');
     try {
-      const response = await fetch(endpoint, { method: 'POST', body: form });
+      const response = await fetch(endpoint, { method: 'POST', body: form, signal: controller.signal });
       const result = await response.json() as TerrainAnalysis & {
         detail?: string; status?: string; message?: string;
       };
@@ -339,6 +367,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         const jobType = analysisMode === 'single' ? 'terrain.mesh' : 'terrain.compare';
         setWorkerJob({ jobId, jobToken, jobType, sourceAssets: result.source_assets,
           status: 'queued', progress: 5, attemptCount: 0, maxAttempts: 3 });
+        setAnalysisProgress(5);
+        setAnalysisStage('Source files stored · waiting for the terrain worker');
         setMessage('Source GeoTIFFs stored. Waiting for the terrain worker…');
         let latestStatus = 'queued';
         let latestProgress = 5;
@@ -346,7 +376,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
           if (request !== requestVersion.current) return;
           const statusResponse = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
-            headers: { 'X-Job-Token': jobToken },
+            headers: { 'X-Job-Token': jobToken }, signal: controller.signal,
           });
           const status = await statusResponse.json() as {
             status?: string; progress?: number; attempt_count?: number; max_attempts?: number;
@@ -356,6 +386,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           if (!statusResponse.ok) throw new Error(status.detail || `Could not read terrain job status (HTTP ${statusResponse.status}).`);
           latestStatus = status.status ?? latestStatus;
           latestProgress = status.progress ?? latestProgress;
+          setAnalysisProgress(latestProgress);
+          setAnalysisStage(`Terrain worker ${latestStatus.replaceAll('_', ' ')}`);
           setWorkerJob((current) => current?.jobId === jobId ? { ...current, status: latestStatus,
             progress: latestProgress, attemptCount: status.attempt_count ?? current.attemptCount,
             maxAttempts: status.max_attempts ?? current.maxAttempts,
@@ -372,7 +404,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         if (latestStatus === 'cancelled') throw new Error('Terrain job was cancelled.');
         if (latestStatus !== 'complete') throw new Error(`Terrain job ${jobId} is still running. Reopen the task later to check its status.`);
         const resultResponse = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/result`, {
-          headers: { 'X-Job-Token': jobToken },
+          headers: { 'X-Job-Token': jobToken }, signal: controller.signal,
         });
         const terrainResult = await resultResponse.json() as TerrainAnalysis & { detail?: string };
         if (!resultResponse.ok) throw new Error(terrainResult.detail || `Could not load terrain result (HTTP ${resultResponse.status}).`);
@@ -381,6 +413,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       const restoredMode: SurfaceMode = analysisMode === 'single' ? 'after' : 'change';
       setAnalysis(processed);
       setIsDemo(false);
+      setInputsDirty(false);
       setMode(restoredMode);
       const storedNote = processed.job_id ? ' Original source GeoTIFF stored privately.' : '';
       setMessage(analysisMode === 'single'
@@ -393,23 +426,27 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       setMessage(error instanceof Error ? error.message : 'Could not process these DEM files. Check that they are valid GeoTIFF elevation files.');
       setMessageKind('error');
     } finally {
-      if (request === requestVersion.current) setBusy(false);
+      if (request === requestVersion.current) {
+        requestController.current = null;
+        setBusy(false);
+        setAnalysisProgress(null);
+        setAnalysisStage('');
+      }
     }
   };
 
   const selectAnalysisMode = (next: 'pair' | 'single') => {
     requestVersion.current += 1;
+    requestController.current?.abort();
+    requestController.current = null;
     setBusy(false);
+    setAnalysisProgress(null);
+    setAnalysisStage('');
+    setInputsDirty(true);
     setAnalysisMode(next);
     setMode(next === 'pair' ? 'change' : 'after');
-    if (analysis && !isDemo) {
-      setAnalysis(DEMO_ENABLED ? DEMO : null);
-      setIsDemo(DEMO_ENABLED);
-      setMessage(DEMO_ENABLED
-        ? 'Task changed. Showing the illustrative DEM until the selected input is processed.'
-        : 'Task changed. Choose the required GeoTIFF input to build a mesh.');
-      setMessageKind('info');
-    }
+    setMessage('Task changed. The current preview remains visible until the selected task finishes.');
+    setMessageKind('info');
   };
 
   const openTaskDialog = (next: 'pair' | 'single') => {
@@ -419,6 +456,11 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
   const restoreDemo = () => {
     requestVersion.current += 1;
+    setInputsDirty(false);
+    setAnalysisProgress(null);
+    setAnalysisStage('');
+    requestController.current?.abort();
+    requestController.current = null;
     void clearTerrainSnapshot().catch(() => undefined);
     setBusy(false);
     setAnalysis(DEMO_ENABLED ? DEMO : null);
@@ -605,6 +647,12 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   const deleteUploadedSources = async () => {
     const sources = analysis?.source_assets ?? [];
     if (!sources.length) return;
+    requestVersion.current += 1;
+    requestController.current?.abort();
+    requestController.current = null;
+    setBusy(false);
+    setAnalysisProgress(null);
+    setAnalysisStage('');
     setDeletingAssets(true);
     try {
       for (const source of sources) {
@@ -619,6 +667,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       setSingleFile(null);
       setBeforeFile(null);
       setAfterFile(null);
+      setInputsDirty(false);
       setAnalysis(DEMO_ENABLED ? DEMO : null);
       setIsDemo(DEMO_ENABLED);
       setAnalysisMode('pair');
@@ -782,7 +831,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
       </div>
 
       <section className="terrain-results-dock" aria-label="Terrain analysis summary">
-        {analysis ? <div className="terrain-quality-strip"><span className="quality-strip-dot" />{isDemo ? 'Illustrative synthetic terrain only.' : 'Preliminary estimate — verify vertical units, datum, and survey co-registration.'} {analysis.grid.width} × {analysis.grid.height} · {analysis.crs}</div>
+        {analysis ? <div className="terrain-quality-strip"><span className="quality-strip-dot" />{inputsDirty && <b className="terrain-stale-tag">PREVIOUS PREVIEW</b>}{isDemo ? 'Illustrative synthetic terrain only.' : 'Preliminary estimate — verify vertical units, datum, and survey co-registration.'} {analysis.grid.width} × {analysis.grid.height} · {analysis.crs}</div>
           : <div className="terrain-empty-summary">Analysis summary appears after a valid DEM is processed.</div>}
         <div className={`terrain-message ${messageKind}`} role="status">{busy && <span className="spinner" />}{message}</div>
       </section>
@@ -812,25 +861,31 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
         <Dialog.Portal>
           <Dialog.Overlay className="ui-dialog-overlay" />
           <Dialog.Content className="ui-dialog-content terrain-task-dialog">
-            <div className="ui-dialog-header">
-              <div><Dialog.Title className="ui-dialog-title">Prepare terrain analysis</Dialog.Title>
-                <Dialog.Description className="ui-dialog-description">Valid source GeoTIFFs are stored privately after successful processing. Keep your originals for your records.</Dialog.Description></div>
+            <div className="ui-dialog-header terrain-task-dialog-header">
+              <div><span className="terrain-dialog-eyebrow">DEM WORKSPACE · STEP 1</span>
+                <Dialog.Title className="ui-dialog-title">Prepare terrain analysis</Dialog.Title>
+                <Dialog.Description className="ui-dialog-description">Choose one elevation surface or compare two aligned survey dates. Source GeoTIFFs are stored privately.</Dialog.Description></div>
               <Dialog.Close className="ui-dialog-close" aria-label="Close"><X size={17} /></Dialog.Close>
             </div>
             <Tabs.Root className="analysis-mode" value={analysisMode} onValueChange={(value) => selectAnalysisMode(value as 'pair' | 'single')}>
               <Tabs.List className="ui-tabs-list" aria-label="DEM task">
-                <Tabs.Trigger className="ui-tabs-trigger" value="pair">Compare pair</Tabs.Trigger>
-                <Tabs.Trigger className="ui-tabs-trigger" value="single">Build one mesh</Tabs.Trigger>
+                <Tabs.Trigger className="ui-tabs-trigger" value="pair"><span>Compare pair</span><small>Before + after</small></Tabs.Trigger>
+                <Tabs.Trigger className="ui-tabs-trigger" value="single"><span>Build one mesh</span><small>Single surface</small></Tabs.Trigger>
               </Tabs.List>
             </Tabs.Root>
             <div className="input-pair">
               {analysisMode === 'single' ? (
-                <label className="file-picker"><span className="file-step">DEM</span><span><b>Elevation surface</b><small>{fileLabel(singleFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setSingleFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
+                <label className="file-picker"><span className="file-step">DEM</span><span className="file-picker-copy"><b>Elevation surface</b><small>{fileLabel(singleFile)}</small></span><span className="file-picker-cta">{singleFile ? 'Replace' : 'Browse'}</span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => selectTerrainFile(e.target.files?.[0], setSingleFile)} /></label>
               ) : <>
-                <label className="file-picker"><span className="file-step">01</span><span><b>Before survey DEM</b><small>{fileLabel(beforeFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setBeforeFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
-                <label className="file-picker"><span className="file-step">02</span><span><b>After survey DEM</b><small>{fileLabel(afterFile)}</small></span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => { setAfterFile(e.target.files?.[0] ?? null); markInputChanged(); }} /></label>
+                <label className="file-picker"><span className="file-step">01</span><span className="file-picker-copy"><b>Before survey DEM</b><small>{fileLabel(beforeFile)}</small></span><span className="file-picker-cta">{beforeFile ? 'Replace' : 'Browse'}</span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => selectTerrainFile(e.target.files?.[0], setBeforeFile)} /></label>
+                <label className="file-picker"><span className="file-step">02</span><span className="file-picker-copy"><b>After survey DEM</b><small>{fileLabel(afterFile)}</small></span><span className="file-picker-cta">{afterFile ? 'Replace' : 'Browse'}</span><input type="file" accept=".tif,.tiff,image/tiff" onChange={(e) => selectTerrainFile(e.target.files?.[0], setAfterFile)} /></label>
               </>}
             </div>
+            {selectedFileCount > 0 && (inputsDirty || !analysis) && <div className={`terrain-selection-status${allRequiredFilesSelected ? ' ready' : ''}`} role="status" aria-live="polite">
+              <b>{allRequiredFilesSelected ? 'Ready to analyze' : 'More input needed'}</b>
+              <span>{selectedFileCount} of {requiredFileCount} required file{requiredFileCount === 1 ? '' : 's'} selected · processing starts when you click Analyze.</span>
+              {analysis && inputsDirty && <small>Your current preview stays visible until the replacement result is ready.</small>}
+            </div>}
             {analysisMode === 'pair' && <div className="threshold-block"><div className="field-head"><span>Minimum change threshold</span><b>{threshold.toFixed(2)} m</b></div>
               <Slider aria-label="Minimum change threshold" min={0} max={1} step={0.05} value={[threshold]} onValueChange={(value) => { setThreshold(value[0]); markInputChanged(); }} />
               <small>Changes at or below this value are excluded from the preliminary estimate.</small>
@@ -838,11 +893,20 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
             <details className="terrain-requirements"><summary>Input requirements &amp; limitations</summary>
               <div className="input-guidance"><ul><li>GeoTIFF DEM/DSM only; single-band elevations</li><li>Declared CRS; geographic inputs are reprojected to a local metre grid</li><li>Verify elevation units and vertical datum independently</li>{analysisMode === 'pair' && <li>Pair needs common coverage and survey co-registration</li>}<li>Up to 100 MB per file and 4 million cells</li></ul><p>LAS/LAZ point-cloud upload is not supported. Results are investigation aids, not survey-certified evidence.</p></div>
             </details>
-            {analysis && <div className="terrain-dialog-quality"><b>Current result quality</b><span>{analysis.quality_note}</span></div>}
+            {analysis && <div className="terrain-dialog-quality"><div className="terrain-dialog-quality-heading"><b>Current result quality</b><span>{inputsDirty ? 'PREVIOUS PREVIEW' : 'REVIEW'}</span></div><span>{analysis.quality_note}</span></div>}
+            {busy && <div className="terrain-analysis-progress" role="status" aria-live="polite">
+              <div><LoaderCircle className="terrain-loader-icon" size={16} /><span>{analysisStage || 'Preparing terrain analysis…'}</span>
+                {analysisProgress !== null && <b>{Math.round(analysisProgress)}%</b>}</div>
+              <progress max={100} {...(analysisProgress === null ? {} : { value: analysisProgress })} />
+              <small>Large rasters may take a little while. You can keep working while the request completes.</small>
+            </div>}
             {messageKind === 'error' && <div className="terrain-message error" role="alert">{message}</div>}
             <div className="terrain-task-footer">
               <Button variant="outline" onClick={() => setTaskDialogOpen(false)}>Cancel</Button>
-              <Button className="analyze-button" disabled={busy} onClick={runAnalysis}>{busy ? 'Processing DEM…' : analysisMode === 'single' ? 'Build terrain mesh' : 'Analyze terrain change'}<span>→</span></Button>
+              <Button className="analyze-button" disabled={busy} onClick={runAnalysis}>
+                {busy && <LoaderCircle className="terrain-loader-icon" size={16} />}
+                {busy ? 'Processing…' : analysisMode === 'single' ? 'Build terrain mesh' : 'Analyze terrain change'}{!busy && <span>→</span>}
+              </Button>
             </div>
           </Dialog.Content>
         </Dialog.Portal>
