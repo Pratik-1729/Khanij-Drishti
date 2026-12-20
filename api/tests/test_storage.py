@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from api.app.assets import _matches_token, _token_hash
-from api.app.storage import AssetTooLarge, inspect_stream, put_asset, safe_filename
+from api.app.storage import AssetTooLarge, inspect_stream, minio_client, put_asset, safe_filename
 
 
 class FakeMinio:
@@ -21,6 +21,12 @@ class FakeMinio:
 
 
 class StorageTests(unittest.TestCase):
+    def test_minio_client_receives_both_server_side_credentials(self):
+        with patch("api.app.storage.Minio") as minio_constructor:
+            minio_client()
+        self.assertTrue(minio_constructor.call_args.kwargs["access_key"])
+        self.assertTrue(minio_constructor.call_args.kwargs["secret_key"])
+
     def test_filename_is_basename_and_control_characters_are_removed(self):
         self.assertEqual(safe_filename(r"C:\private\survey.tif"), "survey.tif")
         self.assertEqual(safe_filename("survey\x00.tif"), "survey.tif")

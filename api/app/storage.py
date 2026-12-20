@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from minio import Minio
 
-from .config import MINIO_ACCESS_KEY, MINIO_BUCKET, MINIO_ENDPOINT, MINIO_SECURE
+from .config import MINIO_ACCESS_KEY, MINIO_BUCKET, MINIO_ENDPOINT, MINIO_SECRET_KEY, MINIO_SECURE
 
 
 class AssetTooLarge(ValueError):
