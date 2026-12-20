@@ -233,7 +233,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         const now = Date.now();
         if (now - lastError.current >= 8000) {
           lastError.current = now;
-          propsRef.current.onMapError('World elevation tiles failed; using a smooth globe. Check that your ArcGIS key has Elevation service access.');
+          propsRef.current.onMapError('Open elevation tiles failed; using a smooth globe. Your uploaded DEM remains available for local analysis.');
         }
       });
     }).catch(() => {

@@ -63,7 +63,7 @@ export function MapView(p: Props) {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
       lastError.current = now;
-      handlers.current.onMapError('World elevation tiles failed; satellite imagery remains usable. Check that your ArcGIS key has Elevation service access.');
+      handlers.current.onMapError('Open elevation tiles failed; the map is using a smooth globe while satellite imagery remains available.');
     };
     try {
       viewer = new Cesium.Viewer(container.current, {

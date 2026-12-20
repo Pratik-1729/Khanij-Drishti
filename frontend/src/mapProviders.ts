@@ -1,5 +1,4 @@
 import * as Cesium from 'cesium';
-import { MapterhornTerrainProvider } from '@bertt/cesium-mapterhorn-provider';
 
 const configuredArcgisKey = (import.meta.env.VITE_ARCGIS_API_KEY as string | undefined)?.trim();
 // Accept accidental copy-paste of the whole .env assignment as the value, while keeping URLs clean.
@@ -43,22 +42,56 @@ export function createSatelliteImageryProvider(onError?: () => void) {
   return provider;
 }
 
-/** Use Esri World Elevation when an API key is configured; keep a public global DEM fallback. */
+function sampleBilinear(pixels: Uint8ClampedArray, size: number, x: number, y: number) {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const x1 = Math.min(size - 1, x0 + 1), y1 = Math.min(size - 1, y0 + 1);
+  const tx = x - x0, ty = y - y0;
+  const sample = (px: number, py: number) => {
+    const offset = (py * size + px) * 4;
+    return pixels[offset] * 256 + pixels[offset + 1] + pixels[offset + 2] / 256 - 32768;
+  };
+  const top = sample(x0, y0) * (1 - tx) + sample(x1, y0) * tx;
+  const bottom = sample(x0, y1) * (1 - tx) + sample(x1, y1) * tx;
+  return top * (1 - ty) + bottom * ty;
+}
+
+/** Global open Terrarium DEM; tiles beyond z15 are upsampled from their z15 parent. */
 export async function createGlobalTerrainProvider(): Promise<Cesium.TerrainProvider> {
-  if (arcgisKey) {
-    try {
-      return await Cesium.ArcGISTiledElevationTerrainProvider.fromUrl(
-        'https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer',
-        { token: arcgisKey },
-      );
-    } catch {
-      // Keep the globe usable if the key lacks elevation access or the service is unavailable.
-    }
-  }
-  return new MapterhornTerrainProvider({
-    url: 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp',
-    maxLevel: 17,
-    heightmapResolution: 65,
-    credit: 'Terrain data © Mapterhorn and source providers',
+  const width = 65, height = 65, maxDataLevel = 15;
+  return new Cesium.CustomHeightmapTerrainProvider({
+    width,
+    height,
+    tilingScheme: new Cesium.WebMercatorTilingScheme(),
+    credit: 'Terrain data © AWS Open Data and source providers',
+    callback: async (x, y, level) => {
+      const dataLevel = Math.min(level, maxDataLevel);
+      const scale = 2 ** (level - dataLevel);
+      const dataX = Math.floor(x / scale), dataY = Math.floor(y / scale);
+      const response = await fetch(`https://elevation-tiles-prod.s3.amazonaws.com/terrarium/${dataLevel}/${dataX}/${dataY}.png`);
+      if (!response.ok) throw new Error(`Elevation tile request failed (${response.status}).`);
+      const bitmap = await createImageBitmap(await response.blob());
+      const size = bitmap.width;
+      const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(size, size) : document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+      if (!context) {
+        bitmap.close();
+        throw new Error('Could not decode the elevation tile.');
+      }
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const pixels = context.getImageData(0, 0, size, size).data;
+      const tileOffsetX = x - dataX * scale, tileOffsetY = y - dataY * scale;
+      const heights = new Float32Array(width * height);
+      for (let row = 0; row < height; row += 1) {
+        const pixelY = (tileOffsetY + row / (height - 1)) / scale * (size - 1);
+        for (let col = 0; col < width; col += 1) {
+          const pixelX = (tileOffsetX + col / (width - 1)) / scale * (size - 1);
+          heights[row * width + col] = sampleBilinear(pixels, size, pixelX, pixelY);
+        }
+      }
+      return heights;
+    },
   });
 }
