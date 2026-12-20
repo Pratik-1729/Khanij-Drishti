@@ -39,11 +39,11 @@ export function ImageryPanel(p: Props) {
                 <label key={base} className={`basemap-option ${p.basemap === base ? 'selected' : ''}`}>
                   <input type="radio" name="basemap" checked={p.basemap === base} onChange={() => p.onBasemap(base)} />
                   <span className={`basemap-preview ${base}`} aria-hidden="true"><i /></span>
-                  <span>{t(base === 'theme' ? 'basemap_terrain' : 'basemap_satellite')}</span>
+                  <span>{t(base === 'theme' ? 'basemap_streets' : 'basemap_satellite')}</span>
                 </label>
               ))}
             </fieldset>
-            <p className="map-theme-note">{t('basemap_terrain_note')}</p>
+            <p className="map-theme-note">{t('basemap_streets_note')}</p>
           </section>
           <section className="dialog-section">
             <h3>{t('layers')}</h3>

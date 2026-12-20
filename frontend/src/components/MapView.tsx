@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
-import { Globe, LocateFixed, Minus, Plus, Rotate3D, Satellite } from 'lucide-react';
+import { Map, LocateFixed, Minus, Plus, Rotate3D, Satellite } from 'lucide-react';
 import { Button } from './ui/Button';
 import { useI18n } from '../i18n';
 import { createGlobalTerrainProvider, createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
@@ -31,10 +31,10 @@ interface Props {
 
 const INDIA: [number, number, number, number] = [68, 7, 97.5, 35.5];
 
-function baseProvider(base: Basemap, onError?: () => void) {
+function baseProvider(base: Basemap, theme: MapTheme, onError?: () => void) {
   return base === 'satellite'
     ? createSatelliteImageryProvider(onError)
-    : createThemeImageryProvider(onError);
+    : createThemeImageryProvider(theme, onError);
 }
 
 function removeEntities(viewer: Cesium.Viewer, prefixes: string[]) {
@@ -106,7 +106,7 @@ export function MapView(p: Props) {
     viewer.scene.globe.enableLighting = true;
     viewer.scene.globe.showGroundAtmosphere = false;
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, onTileError));
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(handlers.current.basemap, handlers.current.theme, onTileError));
 
     const resizeObserver = new ResizeObserver(() => viewer.resize());
     resizeObserver.observe(container.current);
@@ -136,7 +136,7 @@ export function MapView(p: Props) {
     if (imageryRef.current) viewer.imageryLayers.remove(imageryRef.current, true);
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
     viewer.scene.backgroundColor = Cesium.Color.fromCssColorString(p.theme === 'dark' ? '#101214' : '#e9efeb');
-    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, () => {
+    imageryRef.current = viewer.imageryLayers.addImageryProvider(baseProvider(p.basemap, p.theme, () => {
       const now = Date.now();
       if (now - lastError.current < 8000) return;
       lastError.current = now;
@@ -257,7 +257,7 @@ export function MapView(p: Props) {
     <div className="map-toolbar" role="toolbar" aria-label="Map controls"
       onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} onTouchStart={(event) => event.stopPropagation()}>
       <div className="map-quick-basemaps" role="group" aria-label={t('basemap')}>
-        <Button variant={p.basemap === 'theme' ? 'primary' : 'outline'} aria-label={t('basemap_terrain')} title={t('basemap_terrain')} aria-pressed={p.basemap === 'theme'} onClick={() => p.onBasemapChange('theme')}><Globe size={15} /></Button>
+        <Button variant={p.basemap === 'theme' ? 'primary' : 'outline'} aria-label={t('basemap_streets')} title={t('basemap_streets')} aria-pressed={p.basemap === 'theme'} onClick={() => p.onBasemapChange('theme')}><Map size={15} /></Button>
         <Button variant={p.basemap === 'satellite' ? 'primary' : 'outline'} aria-label={t('basemap_satellite')} title={t('basemap_satellite')} aria-pressed={p.basemap === 'satellite'} onClick={() => p.onBasemapChange('satellite')}><Satellite size={15} /></Button>
       </div>
       <span className="map-toolbar-divider" aria-hidden="true" />

@@ -1037,5 +1037,5 @@ input[type="range"] { accent-color:var(--primary); }
 .map-quick-basemaps,.map-navigation-controls { display:flex; align-items:center; gap:2px; }
 .map-toolbar .ui-button { width:27px; min-width:27px; min-height:27px; padding:0; border-radius:6px; }
 .map-toolbar-divider { width:1px; height:18px; background:var(--border,#cbd5df); }
-.basemap-preview.theme { background:linear-gradient(135deg,#d9e2c5 0 25%,#a9bb91 26% 42%,#78946d 43% 57%,#b9aa84 58% 73%,#e1d6b6 74%); }
+.basemap-preview.theme { background:linear-gradient(35deg,transparent 44%,#e7bd57 45% 48%,transparent 49%),linear-gradient(-42deg,transparent 42%,#fff 43% 49%,transparent 50%),linear-gradient(90deg,#e7ece7,#d9e2dc); }
 @media(max-width:640px) { .map-toolbar { top:7px; left:7px; gap:3px; padding:2px; } .map-toolbar .ui-button { width:25px; min-width:25px; min-height:25px; } }

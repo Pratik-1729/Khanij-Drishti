@@ -8,16 +8,22 @@ export const ARCGIS_KEY_CONFIGURED = Boolean(arcgisKey);
 export const ESRI_IMAGERY_CREDIT = 'Powered by Esri · Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 export const OPEN_IMAGERY_CREDIT = 'Sentinel-2 cloudless · © EOX IT Services GmbH';
 
-/** ArcGIS's shaded terrain basemap; imagery is draped over the app's 3D elevation surface. */
-export function createThemeImageryProvider(onError?: () => void) {
+/** Modern Esri streets when keyed; otherwise use open street tiles. Both drape over real 3D elevation. */
+export function createThemeImageryProvider(theme: 'light' | 'dark', onError?: () => void) {
+  const useArcGisStreets = theme === 'light' && Boolean(arcgisKey);
+  const useArcGisDark = theme === 'dark' && Boolean(arcgisKey);
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: arcgisKey
-      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey)}`
-      : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}',
-    credit: 'Terrain basemap © Esri, USGS, NOAA, and data providers',
+    url: useArcGisStreets
+      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey!)}`
+      : useArcGisDark
+        ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey!)}`
+        : theme === 'dark'
+          ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+          : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    credit: theme === 'dark' ? 'Dark gray basemap © Esri and data providers' : useArcGisStreets ? 'Street basemap © Esri and data providers' : '© OpenStreetMap contributors',
     tilingScheme: new Cesium.WebMercatorTilingScheme(),
-    // Stop at a broadly available terrain level; Cesium overzooms instead of hitting missing deeper tiles.
-    maximumLevel: 14,
+    // ArcGIS dark basemap has detailed Indian coverage to level 16; overzoom beyond it.
+    maximumLevel: useArcGisStreets ? 23 : theme === 'dark' ? 16 : 19,
   });
   if (onError) provider.errorEvent.addEventListener(onError);
   return provider;
