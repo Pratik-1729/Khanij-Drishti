@@ -413,9 +413,9 @@ button { min-height:36px; }
 :root {
   color-scheme: light;
   --background:#F3F7F5; --foreground:#18221F; --card:#FFFFFF; --card-foreground:#18221F;
-  --popover:#FFFFFF; --primary:#F2B62B; --primary-foreground:#241D0B; --primary-strong:#785600; --secondary:#FBF5E4;
+  --popover:#FFFFFF; --primary:#176B62; --primary-foreground:#FFFFFF; --primary-strong:#176B62; --secondary:#E7F0ED;
   --muted:#EEF2F0; --muted-foreground:#65736E; --accent:#F2B62B; --accent-foreground:#241D0B;
-  --destructive:#C74646; --border:#DCE5E1; --input:#D5E0DC; --ring:#A87500;
+  --destructive:#C74646; --border:#DCE5E1; --input:#D5E0DC; --ring:#258A7C;
   --success:#22866B; --warning:#B87912; --info:#3978B8; --surface:#F8FAF9;
   font-family:'Noto Sans','Noto Sans Devanagari',system-ui,'Segoe UI',sans-serif;
 }
@@ -1039,3 +1039,116 @@ input[type="range"] { accent-color:var(--primary); }
 .map-toolbar-divider { width:1px; height:18px; background:var(--border,#cbd5df); }
 .basemap-preview.theme { background:linear-gradient(35deg,transparent 44%,#e7bd57 45% 48%,transparent 49%),linear-gradient(-42deg,transparent 42%,#fff 43% 49%,transparent 50%),linear-gradient(90deg,#e7ece7,#d9e2dc); }
 @media(max-width:640px) { .map-toolbar { top:7px; left:7px; gap:3px; padding:2px; } .map-toolbar .ui-button { width:25px; min-width:25px; min-height:25px; } }
+
+/* Persistent Terrain Analysis workspace: detailed controls/results beside the 3D map. */
+.terrain-workspace { display:grid; min-width:0; min-height:0; grid-template-columns:minmax(0,1fr) 326px; gap:10px; }
+.terrain-analysis-panel { display:flex; min-width:0; min-height:0; flex-direction:column; gap:0; overflow:auto; border:1px solid var(--border); border-radius:12px; color:var(--foreground); background:var(--card); box-shadow:0 1px 3px #14251d0a; }
+.terrain-analysis-panel-header { display:flex; align-items:center; gap:10px; padding:14px 14px 12px; border-bottom:1px solid var(--border); }
+.terrain-panel-title-icon { display:grid; width:34px; height:34px; flex:none; place-items:center; border-radius:9px; color:var(--primary); background:var(--secondary); }
+.terrain-panel-title-copy { min-width:0; flex:1; }
+.terrain-panel-eyebrow { color:var(--muted-foreground); font-size:8px; font-weight:750; letter-spacing:.09em; }
+.terrain-panel-title-copy h2 { margin:2px 0; font-size:15px; line-height:1.2; }
+.terrain-panel-title-copy p { overflow:hidden; margin:0; color:var(--muted-foreground); font-size:9px; text-overflow:ellipsis; white-space:nowrap; }
+.terrain-panel-status { padding:4px 6px; border-radius:999px; font-size:8px; font-weight:750; letter-spacing:.04em; }
+.terrain-panel-status.ready { color:#087353; background:#dff4e9; }
+.terrain-panel-status.empty { color:var(--muted-foreground); background:var(--secondary); }
+.terrain-panel-section { display:grid; gap:9px; padding:12px 13px; border-bottom:1px solid var(--border); }
+.terrain-panel-section-title { display:flex; align-items:center; gap:7px; color:var(--foreground); font-size:10px; }
+.terrain-panel-section-title > span { display:grid; width:19px; height:19px; place-items:center; border-radius:6px; color:var(--primary); background:var(--secondary); font-size:8px; font-weight:750; }
+.terrain-panel-section-title > b { flex:1; font-size:10px; }
+.terrain-panel-task-actions { display:grid; gap:6px; }
+.terrain-panel-task-actions .ui-button { min-height:34px; justify-content:flex-start; padding:0 10px; font-size:10px; }
+.terrain-panel-surface { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; }
+.terrain-panel-surface .ui-button { min-height:31px; padding:0 7px; font-size:9px; }
+.terrain-panel-surface .ui-button:last-child { grid-column:1 / -1; }
+.terrain-panel-hint { margin:0; color:var(--muted-foreground); font-size:9px; line-height:1.45; }
+.terrain-panel-slider { display:grid; gap:7px; color:var(--muted-foreground); font-size:9px; }
+.terrain-panel-slider > span { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.terrain-panel-slider b { color:var(--foreground); font-variant-numeric:tabular-nums; }
+.terrain-panel-slider .ui-slider { height:16px; }
+.terrain-panel-switch-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.terrain-panel-switch-row > span { display:grid; gap:2px; color:var(--foreground); font-size:9px; }
+.terrain-panel-switch-row small { color:var(--muted-foreground); font-size:8px; }
+.terrain-panel-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.terrain-panel-metrics article { display:grid; min-width:0; gap:4px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.terrain-panel-metrics article > span { overflow:hidden; color:var(--muted-foreground); font-size:8px; text-overflow:ellipsis; white-space:nowrap; }
+.terrain-panel-metrics strong { display:flex; align-items:baseline; gap:4px; font-size:15px; font-variant-numeric:tabular-nums; }
+.terrain-panel-metrics strong small { color:var(--muted-foreground); font-size:8px; font-weight:600; }
+.terrain-panel-metrics em { overflow:hidden; color:var(--muted-foreground); font-size:7px; font-style:normal; text-overflow:ellipsis; white-space:nowrap; }
+.terrain-panel-quality { display:flex; align-items:flex-start; gap:7px; padding:8px; border:1px solid color-mix(in srgb,var(--warning) 30%,var(--border)); border-radius:8px; color:var(--warning); background:color-mix(in srgb,var(--warning) 7%,var(--card)); }
+.terrain-panel-quality svg { flex:none; margin-top:1px; }
+.terrain-panel-quality p { margin:0; color:var(--muted-foreground); font-size:8px; line-height:1.45; }
+.terrain-panel-export { border-bottom:0; }
+.terrain-panel-export-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; }
+.terrain-panel-export-actions .ui-button { min-height:31px; gap:5px; padding:0 6px; font-size:8px; }
+.terrain-panel-export-actions .ui-button:last-child:nth-child(3) { grid-column:1 / -1; }
+@media(max-width:900px) {
+  .terrain-workspace { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(340px,48vh) auto; overflow-y:auto; }
+  .terrain-analysis-panel { max-height:none; overflow:visible; }
+}
+@media(max-width:620px) {
+  .terrain-workspace { grid-template-rows:minmax(280px,42vh) auto; gap:7px; }
+  .terrain-analysis-panel-header { padding:10px; }
+  .terrain-panel-section { gap:7px; padding:9px 10px; }
+  .terrain-panel-task-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .terrain-panel-task-actions .ui-button { justify-content:center; padding:0 5px; font-size:9px; }
+}
+
+/* Reduce both Cesium map toolbars while keeping usable touch targets. */
+.map-toolbar { gap:3px; padding:2px; }
+.map-toolbar .ui-button { width:23px; min-width:23px; min-height:23px; border-radius:5px; }
+.map-toolbar-divider { height:15px; }
+.terrain-map-toolbar { gap:4px; }
+.terrain-map-toolbar .terrain-tool-button { width:30px; min-height:30px; border-radius:7px; }
+@media(max-width:640px) {
+  .map-toolbar .ui-button { width:22px; min-width:22px; min-height:22px; }
+  .terrain-map-toolbar .terrain-tool-button { width:28px; min-height:28px; }
+}
+
+/* Visual alignment with KhanijDrishti_Color_and_UI_Sample.html. Keep the live
+   alert/map workflows intact while making the map the primary dashboard surface. */
+:root { --primary:#176B62; --primary-foreground:#FFFFFF; --primary-strong:#176B62; --secondary:#E7F0ED; --ring:#258A7C; }
+.app-sidebar { background:var(--surface); }
+.side-nav button.active { border-color:transparent; color:var(--foreground); background:var(--secondary); box-shadow:inset 3px 0 var(--primary); }
+[data-theme="dark"] .side-nav button.active { color:var(--foreground); background:var(--secondary); box-shadow:inset 3px 0 var(--primary); }
+.command-bar { min-height:58px; gap:12px; padding-right:20px; padding-left:20px; }
+.global-search { height:34px; }
+.overview-page { gap:11px; padding-top:18px; }
+.overview-heading { align-items:center; }
+.overview-heading h1 { font-size:clamp(22px,2.3vw,29px); }
+.overview-heading p { max-width:650px; }
+.overview-metrics { gap:8px; }
+.overview-metrics .metric-card { min-height:78px; padding:10px 12px; border-radius:10px; box-shadow:none; }
+.metric-icon { width:33px; height:33px; border-radius:9px; }
+.sample-notice { border-radius:9px; }
+.overview-page .body { min-height:500px; grid-template-columns:minmax(0,1fr) minmax(300px,340px); gap:11px; }
+.overview-page .map-wrap { order:1; border-radius:14px; box-shadow:0 1px 3px #203d350d; }
+.overview-page .side { order:2; border-radius:14px; box-shadow:0 1px 3px #203d350d; }
+.overview-page .map { border-radius:14px; }
+.overview-page .map-panel { border-radius:10px; box-shadow:0 8px 24px #203d3517; }
+.overview-page .alert-panel { min-height:0; }
+.overview-page .panel-head { padding:12px 13px 9px; border-bottom:1px solid var(--border); }
+.overview-page .panel-head h2 { font-size:13px; }
+.overview-page .alert { padding:11px 12px; }
+.overview-page .alert.selected { background:color-mix(in srgb,var(--primary) 8%,var(--card)); box-shadow:inset 3px 0 var(--primary); }
+.overview-page .area-filter { background:var(--surface); }
+.overview-page .area-filter select { border-radius:9px; }
+.overview-page .filter-trigger { border-radius:8px; }
+.overview-page .legend { border-radius:10px; box-shadow:0 8px 24px #203d3517; }
+[data-theme="dark"] .overview-page .alert.selected { background:color-mix(in srgb,var(--primary) 12%,var(--card)); }
+[data-theme="dark"] .overview-page .map-wrap { background:var(--surface); }
+
+@media(max-width:1100px) and (min-width:851px) {
+  .overview-page .body { grid-template-columns:minmax(0,1fr) minmax(285px,320px); }
+}
+@media(max-width:850px) {
+  .overview-page .body { display:flex; flex-direction:column; gap:10px; }
+  .overview-page .map-wrap { order:1; min-height:55vh; }
+  .overview-page .side { order:2; height:420px; min-height:360px; }
+}
+@media(max-width:620px) {
+  .command-bar { min-height:58px; }
+  .overview-page { padding:13px 12px 17px; }
+  .overview-page .map-wrap { min-height:50vh; }
+  .overview-page .side { height:48vh; min-height:340px; }
+}

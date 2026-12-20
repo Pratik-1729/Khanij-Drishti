@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState } from 'react';
-import { FileUp, X } from 'lucide-react';
+import { BarChart3, Download, FileUp, Layers3, Mountain, RotateCcw, X } from 'lucide-react';
 import { CesiumTerrainView } from './CesiumTerrainView';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Dialog';
 import { Slider } from './ui/Slider';
 import { Tabs } from './ui/Tabs';
+import { Switch } from './ui/Switch';
 import { downloadTerrainGlb } from './terrainExport';
 
 export type SurfaceMode = 'change' | 'after' | 'before';
@@ -133,6 +134,8 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
   const changedHa = useMemo(() => (analysis?.metrics.changed_area_m2 ?? 0) / 10000,
     [analysis?.metrics.changed_area_m2]);
+  const metricsUnavailable = analysisMode === 'single' && !isDemo;
+  const formatMetric = (value: number) => value.toLocaleString('en-IN', { maximumFractionDigits: 0 });
   const fileLabel = (file: File | null) => file?.name ?? 'Choose GeoTIFF…';
   const markInputChanged = () => {
     requestVersion.current += 1;
@@ -251,32 +254,90 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
 
   return (
     <main className="terrain-studio" id="terrain-main" aria-label="Terrain evidence workspace">
-      <section className="viewer-card terrain-viewer-card" aria-label="3D terrain comparison">
-        <div className="scene-wrap map-scene-wrap">
-          <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
-            baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo} analysisMode={analysisMode}
-            onBasemapChange={setBaseLayer} onShowDemChange={setShowDem} onOpacityChange={setOpacity}
-            onModeChange={setMode} onExaggerationChange={setExaggeration} onOpenTaskDialog={openTaskDialog}
-            onExportMesh={exportMesh} onExportAnalysis={exportAnalysis} onRestoreDemo={restoreDemo} onMapError={setMapError} />
-          {analysis && <aside className="terrain-analysis-stack" aria-label="Terrain analysis metrics">
-            <div className="terrain-stack-heading"><span>Analysis summary</span><small>{isDemo ? 'Illustrative' : 'Preliminary'}</small></div>
-            <article className="terrain-stack-card"><span>Potential removed</span><strong>{analysisMode === 'single' && !isDemo ? '—' : analysis.metrics.potential_removed_m3.toLocaleString('en-IN', { maximumFractionDigits: 0 })}{!(analysisMode === 'single' && !isDemo) && <small>m³</small>}</strong><em>{analysisMode === 'single' && !isDemo ? 'Needs a DEM pair' : 'Preliminary raster sum'}</em></article>
-            <article className="terrain-stack-card"><span>Changed footprint</span><strong>{analysisMode === 'single' && !isDemo ? '—' : <>{changedHa.toFixed(2)}<small>ha</small></>}</strong><em>Above selected threshold</em></article>
-            <article className="terrain-stack-card"><span>Maximum cut</span><strong>{analysisMode === 'single' && !isDemo ? '—' : <>{analysis.metrics.max_cut_m.toFixed(2)}<small>m</small></>}</strong><em>Before minus after</em></article>
-            <article className="terrain-stack-card"><span>Potential fill</span><strong>{analysisMode === 'single' && !isDemo ? '—' : analysis.metrics.potential_fill_m3.toLocaleString('en-IN', { maximumFractionDigits: 0 })}{!(analysisMode === 'single' && !isDemo) && <small>m³</small>}</strong><em>Reported separately</em></article>
-          </aside>}
-          {!analysis && <div className="terrain-empty-state empty-overlay">
-            <span className="empty-state-icon"><FileUp size={20} /></span>
-            <strong>No terrain loaded</strong>
-            <span>Choose a single surface to build a mesh, or compare two surveys to review potential change.</span>
-            <div className="empty-state-actions">
-              <Button variant="primary" onClick={() => openTaskDialog('pair')}>Compare pair</Button>
-              <Button variant="outline" onClick={() => openTaskDialog('single')}>Build one mesh</Button>
+      <div className="terrain-workspace">
+        <section className="viewer-card terrain-viewer-card" aria-label="3D terrain comparison">
+          <div className="scene-wrap map-scene-wrap">
+            <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
+              baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo}
+              onBasemapChange={setBaseLayer} onMapError={setMapError} />
+            {!analysis && <div className="terrain-empty-state empty-overlay">
+              <span className="empty-state-icon"><FileUp size={20} /></span>
+              <strong>No terrain loaded</strong>
+              <span>Choose a single surface to build a mesh, or compare two surveys to review potential change.</span>
+              <div className="empty-state-actions">
+                <Button variant="primary" onClick={() => openTaskDialog('pair')}>Compare pair</Button>
+                <Button variant="outline" onClick={() => openTaskDialog('single')}>Build one mesh</Button>
+              </div>
+            </div>}
+            {mapError && <div className="map-warning" role="status">{mapError}</div>}
+          </div>
+        </section>
+
+        <aside className="terrain-analysis-panel" aria-label="Detailed terrain analysis tools">
+          <header className="terrain-analysis-panel-header">
+            <div className="terrain-panel-title-icon"><Mountain size={18} /></div>
+            <div className="terrain-panel-title-copy">
+              <span className="terrain-panel-eyebrow">DEM WORKSPACE</span>
+              <h2>Terrain Analysis</h2>
+              <p>{analysis ? `${analysis.grid.width} × ${analysis.grid.height} · ${analysis.crs}` : 'Set up a DEM task and inspect the result.'}</p>
             </div>
-          </div>}
-          {mapError && <div className="map-warning" role="status">{mapError}</div>}
-        </div>
-      </section>
+            <span className={`terrain-panel-status ${analysis ? 'ready' : 'empty'}`}>{analysis ? isDemo ? 'DEMO' : 'READY' : 'EMPTY'}</span>
+          </header>
+
+          <section className="terrain-panel-section">
+            <div className="terrain-panel-section-title"><span>01</span><b>Analysis task</b></div>
+            <div className="terrain-panel-task-actions">
+              <Button variant={analysisMode === 'pair' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'pair'} onClick={() => openTaskDialog('pair')}>Compare pair</Button>
+              <Button variant={analysisMode === 'single' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'single'} onClick={() => openTaskDialog('single')}>Build one mesh</Button>
+            </div>
+          </section>
+
+          <section className="terrain-panel-section">
+            <div className="terrain-panel-section-title"><span>02</span><b>Surface view</b></div>
+            <div className="terrain-panel-surface" role="group" aria-label="Surface view">
+              {(['change', 'after', 'before'] as SurfaceMode[]).map((value) => <Button key={value}
+                variant={mode === value ? 'primary' : 'outline'} aria-pressed={mode === value}
+                disabled={!analysis || (analysisMode === 'single' && value !== 'after')}
+                onClick={() => setMode(value)}>{value === 'change' ? 'Change heatmap' : value === 'after' ? 'After DEM' : 'Before DEM'}</Button>)}
+            </div>
+            <p className="terrain-panel-hint">{analysisMode === 'single' ? 'Single-surface tasks show the processed DEM.' : 'Compare cut/fill change or inspect either survey independently.'}</p>
+          </section>
+
+          <section className="terrain-panel-section terrain-panel-adjustments">
+            <div className="terrain-panel-section-title"><span>03</span><b>Display adjustments</b></div>
+            <label className="terrain-panel-slider"><span>Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b></span>
+              <Slider aria-label="Vertical exaggeration" min={0.5} max={3} step={0.1} value={[exaggeration]} disabled={!analysis}
+                onValueChange={(value) => setExaggeration(value[0])} />
+            </label>
+            <div className="terrain-panel-switch-row"><span><b>Elevation mesh</b><small>Show or hide the processed surface</small></span>
+              <Switch checked={showDem} onCheckedChange={setShowDem} disabled={!analysis} aria-label="Elevation mesh overlay" />
+            </div>
+            {analysis && showDem && <label className="terrain-panel-slider"><span>Mesh opacity <b>{Math.round(opacity * 100)}%</b></span>
+              <Slider aria-label="Mesh opacity" min={0.25} max={1} step={0.05} value={[opacity]} onValueChange={(value) => setOpacity(value[0])} />
+            </label>}
+          </section>
+
+          <section className="terrain-panel-section">
+            <div className="terrain-panel-section-title"><span>04</span><b>Analysis results</b><BarChart3 size={15} /></div>
+            <div className="terrain-panel-metrics">
+              <article><span>Potential removed</span><strong>{analysis && !metricsUnavailable ? formatMetric(analysis.metrics.potential_removed_m3) : '—'}{analysis && !metricsUnavailable && <small>m³</small>}</strong><em>{metricsUnavailable ? 'Requires DEM pair' : 'Preliminary raster sum'}</em></article>
+              <article><span>Changed footprint</span><strong>{analysis && !metricsUnavailable ? <>{changedHa.toFixed(2)}<small>ha</small></> : '—'}</strong><em>Above threshold</em></article>
+              <article><span>Maximum cut</span><strong>{analysis && !metricsUnavailable ? <>{analysis.metrics.max_cut_m.toFixed(2)}<small>m</small></> : '—'}</strong><em>Before minus after</em></article>
+              <article><span>Potential fill</span><strong>{analysis && !metricsUnavailable ? formatMetric(analysis.metrics.potential_fill_m3) : '—'}{analysis && !metricsUnavailable && <small>m³</small>}</strong><em>Reported separately</em></article>
+            </div>
+            <div className="terrain-panel-quality"><Layers3 size={15} /><p>{analysis?.quality_note ?? 'Process a GeoTIFF DEM or aligned before/after pair to populate terrain metrics.'}</p></div>
+          </section>
+
+          <section className="terrain-panel-section terrain-panel-export">
+            <div className="terrain-panel-section-title"><span>05</span><b>Outputs</b></div>
+            <div className="terrain-panel-export-actions">
+              <Button variant="outline" disabled={!analysis} onClick={exportMesh}><Download size={14} /> Export GLB</Button>
+              <Button variant="outline" disabled={!analysis} onClick={exportAnalysis}><Download size={14} /> Export JSON</Button>
+              {isDemo && <Button variant="ghost" onClick={restoreDemo}><RotateCcw size={14} /> Restore demo</Button>}
+            </div>
+          </section>
+        </aside>
+      </div>
 
       <section className="terrain-results-dock" aria-label="Terrain analysis summary">
         {analysis ? <div className="terrain-quality-strip"><span className="quality-strip-dot" />{isDemo ? 'Illustrative synthetic terrain only.' : 'Preliminary estimate — verify vertical units, datum, and survey co-registration.'} {analysis.grid.width} × {analysis.grid.height} · {analysis.crs}</div>
