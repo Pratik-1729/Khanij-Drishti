@@ -306,3 +306,39 @@ the top two cited factors for each medium/high lease, the halt decisions and cas
 notes and caveats. Each PDF is stored privately in MinIO under `reports/`, its SHA-256 is returned in
 `X-Report-SHA256` and written to `audit_log` (entity `report`). `&format=json` returns the same figures
 for the screen. English only for now: Marathi stays in the notice drafts.
+
+## 13. Environmental screening (`env/1`, Phase 8, flow F6) and SAR layers (Phase 9 step 0)
+
+Screening only: not a compliance determination, and it never raises a halt by itself.
+
+**`GET /leases/{id}/environment`** returns `flags`, `value` (0..1, feeds the `environmental_flag` risk
+factor, weight 20), `detail`, `sources`, `change`, `ec` (PARIVESH mock), `cto` (SPCB/MPCB mock), the
+EC-condition `checklist` and `thresholds`. The same object is in every reconciliation as `environment`.
+
+Flags: `vegetation_loss_outside` (>= 1 ha in the 500 m ring), `forest_loss_outside`, `water_body_change`
+(>= 1 ha), `ec_production_cap_exceeded`, `operating_without_valid_ec` (EC lapsed and removal continued),
+`cto_lapsed`. The risk value is the strongest single signal, not a sum (they overlap): vegetation loss
+scales to 1.0 at 5 ha; no valid EC = 1.0; water change 0.6; EC cap and CTO lapse 0.5.
+
+**For the AI Engineer: `14_app_data/l5/env_change.csv`** replaces the SIMULATED mock lease by lease:
+
+| Column | Meaning |
+|---|---|
+| lease_id | e.g. MH-GAD-ML-202 |
+| veg_loss_outside_ha, forest_loss_outside_ha | loss in the 500 m outside ring (ESA WorldCover tree class for forest) |
+| new_bare_outside_ha | new bare ground (dBSI) in the ring |
+| water_change_ha | JRC/NDWI surface-water change in the ring |
+| before_date, after_date | the Sentinel-2 pair (YYYY-MM-DD) |
+| scenes | source scene ids separated by `;` (cited as sources) |
+| simulated | `true` or `false` |
+| record_id | optional id to cite; default `L5-<lease_id>` |
+
+**EC-condition checklist.** Six conditions (EC-01..EC-06); four have automatic checks (production cap,
+vegetation outside, water body, CTO), two are officer-only (green belt, compliance report).
+`PUT /leases/{id}/ec-checklist/{condition_id}` with `{"officer", "status": "complied"|"not_complied"|
+"partly_complied"|"not_verified", "note"}` stores the officer's status (audited) and returns the row.
+
+**`GET /sar/layers?aoi=`** lists the precomputed Sentinel-1 figures and quicklooks with `product`
+(`activity_heatmap`, `max_change_heatmap`, `monsoon_minus_dry_dB`), a plain-language `explanation`,
+`georeferenced` (false for the figures: show them in a side panel, not on the map), `preliminary: true`
+and a `caveat` the screen must show.

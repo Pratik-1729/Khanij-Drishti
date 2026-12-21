@@ -30,7 +30,7 @@ FULL_AT = {
     "unaccounted_removal": "10% of measured removal without e-TPs (counted once the gap is flagged, >5%)",
     "under_declaration": "15% of dispatch missing from MCDR returns (once flagged, >5%)",
     "transit_mismatch": "10% weighed above e-TP quantity (once flagged, >5%)",
-    "environmental_flag": "Phase 8, not computed yet",
+    "environmental_flag": "strongest L5 signal: 5 ha vegetation loss outside, or operating without a valid EC",
     "etp_night_passes": "20% of passes issued at night",
 }
 LEVELS = ((50, "high"), (25, "medium"), (0, "low"))
@@ -54,6 +54,7 @@ def score(recon: dict[str, Any]) -> dict[str, Any]:
     allowed = q["allowed_t"]["value"] or 1.0
     used = max(q["measured_t"]["value"], q["dispatched_t"]["value"])
     audit = recon.get("boundary_audit")
+    env = recon.get("environment")
     outside = float(audit["outside_change_m2"]) if audit else 0.0
     passes = q["dispatched_t"].get("passes") or 0
     night = q["dispatched_t"].get("night_passes") or 0
@@ -83,7 +84,8 @@ def score(recon: dict[str, Any]) -> dict[str, Any]:
          _gap(recon, "transit_mismatch")["sources"]),
         ("etp_night_passes", _clamp((night / passes) / 0.2) if passes else 0.0, night_detail,
          _check(recon, "etp_night_passes")["sources"]),
-        ("environmental_flag", 0.0, "Environmental layer (Phase 8) not available yet; counted as 0.", []),
+        ("environmental_flag", float(env["value"]) if env else 0.0,
+         env["detail"] if env else "No environmental screening for this lease.", env["sources"] if env else []),
     ]
     out = []
     for name, value, detail, sources in factors:

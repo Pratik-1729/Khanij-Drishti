@@ -127,6 +127,20 @@ def propose_facts(recon: dict[str, Any], risk: dict[str, Any]) -> list[dict[str,
                              f"{_cr_mr(r['royalty_at_risk_inr'])} स्वामित्वधन धोक्यात आहे."),
             "data": {"royalty_at_risk_inr": r["royalty_at_risk_inr"]}, "sources": r["sources"],
         })
+    env = recon.get("environment")
+    if env and "vegetation_loss_outside" in env["flags"]:
+        c = env["change"]
+        facts.append({
+            "kind": "vegetation_loss_outside",
+            "statement_en": (f"Satellite screening between {c['before_date']} and {c['after_date']} shows "
+                             f"{c['veg_loss_outside_ha']:.1f} ha of vegetation ({c['forest_loss_outside_ha']:.1f} ha "
+                             f"forest) lost within 500 m outside the lease boundary."),
+            "statement_mr": (f"{c['before_date']} ते {c['after_date']} दरम्यान उपग्रह छाननीत पट्टा हद्दीबाहेर "
+                             f"५०० मीटरच्या आत {c['veg_loss_outside_ha']:.1f} हेक्टर वनस्पती आच्छादन "
+                             f"({c['forest_loss_outside_ha']:.1f} हेक्टर वन) नष्ट झाल्याचे दिसते."),
+            "data": {k: c[k] for k in ("veg_loss_outside_ha", "forest_loss_outside_ha", "before_date", "after_date")},
+            "sources": env["sources"],
+        })
     for i, f in enumerate(facts, start=1):
         f["fact_id"] = f"F{i:02d}"
     return facts

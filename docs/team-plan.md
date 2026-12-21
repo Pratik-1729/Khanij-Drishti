@@ -47,9 +47,9 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [x] Executive report PDF per district/month (flow F7).
 
 ### Block D — Phases 8–9
-- [ ] Feed the environmental factor into the risk score.
-- [ ] Mock PARIVESH/SPCB connector (read-only, simulated).
-- [ ] API for the precomputed Sentinel-1 activity and log-ratio layers.
+- [x] Feed the environmental factor into the risk score.
+- [x] Mock PARIVESH/SPCB connector (read-only, simulated).
+- [x] API for the precomputed Sentinel-1 activity and log-ratio layers.
 
 ### Block E — Phase 10 demo subset
 - [ ] One-command start, seed data, backup/restore of the demo database.

@@ -197,5 +197,11 @@ def verify_lease(lease_id: str, start: str, end: str, measured: dict | None = No
     lease = one("SELECT * FROM leases WHERE lease_id=%s", (lease_id,))
     if not lease:
         raise LeaseNotFound(f"lease {lease_id} not found")
+    from .environment import assess, environment_systems
+    from .db import rows
     audit_row = next((r for r in lease_audit(aoi=lease["aoi_id"])["leases"] if r["lease_id"] == lease_id), None)
-    return reconcile(lease, start, end, state_systems(), audit_row, measured)
+    recon = reconcile(lease, start, end, state_systems(), audit_row, measured)
+    officer = {r["condition_id"]: r for r in rows(
+        "SELECT condition_id, status, note, officer, updated_at FROM ec_checklist WHERE lease_id=%s", (lease_id,))}
+    recon["environment"] = assess(lease, recon, environment_systems(), officer_status=officer)
+    return recon

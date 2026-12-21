@@ -733,6 +733,73 @@ def case_document_approve(case_id: str, doc_id: UUID, body: OfficerAction):
     return _flow(case_flow.approve_document, case_id, doc_id, body.officer)
 
 
+# ---------------------------------------------------------------- Phase 8 (L5) environment, Phase 9 SAR layers
+class ChecklistUpdate(BaseModel):
+    officer: str
+    status: str
+    note: Optional[str] = None
+
+
+@app.get("/leases/{lease_id}/environment",
+         summary="L5 screening: change around the lease, EC/CTO records, EC-condition checklist (SIMULATED)")
+def lease_environment(lease_id: str, start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    try:
+        return verify_lease(lease_id, start, end)["environment"]
+    except LeaseNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.put("/leases/{lease_id}/ec-checklist/{condition_id}", summary="Officer records the status of one EC condition")
+def ec_checklist_update(lease_id: str, condition_id: str, body: ChecklistUpdate):
+    from .environment import CONDITIONS
+    if condition_id not in {c[0] for c in CONDITIONS}:
+        raise HTTPException(404, f"unknown condition {condition_id}")
+    if body.status not in ("complied", "not_complied", "partly_complied", "not_verified"):
+        raise HTTPException(422, "status must be complied, not_complied, partly_complied or not_verified.")
+    if not body.officer.strip():
+        raise HTTPException(409, "An officer name is required.")
+    if not one("SELECT 1 AS ok FROM leases WHERE lease_id=%s", (lease_id,)):
+        raise HTTPException(404, f"lease {lease_id} not found")
+    from psycopg.types.json import Jsonb
+    from .db import cursor
+    with cursor() as cur:
+        cur.execute("""INSERT INTO ec_checklist (lease_id, condition_id, status, note, officer)
+                       VALUES (%s,%s,%s,%s,%s) ON CONFLICT (lease_id, condition_id) DO UPDATE
+                       SET status=EXCLUDED.status, note=EXCLUDED.note, officer=EXCLUDED.officer, updated_at=now()""",
+                    (lease_id, condition_id, body.status, body.note, body.officer.strip()))
+        cur.execute("""INSERT INTO audit_log (actor, entity, entity_id, action, detail)
+                       VALUES (%s,'ec_checklist',%s,'updated',%s)""",
+                    (body.officer.strip(), lease_id, Jsonb({"condition_id": condition_id, "status": body.status,
+                                                            "note": body.note})))
+    return next(c for c in lease_environment(lease_id)["checklist"] if c["condition_id"] == condition_id)
+
+
+SAR_PRODUCTS = {
+    "activity_heatmap": "Share of Sentinel-1 dates with a strong backscatter change per pixel: where something keeps "
+                        "changing (machinery, stockpiles, pit faces, river bars).",
+    "max_change_heatmap": "Largest backscatter change between any two dates (dB): one-off events stand out.",
+    "monsoon_minus_dry_dB": "Mean monsoon minus mean dry-season backscatter (dB): water and wet sand darken, "
+                            "so seasonal river change dominates.",
+}
+SAR_CAVEAT = ("PRELIMINARY. Precomputed Sentinel-1 GRD figures, not yet from the Phase 9 calibrated, terrain-corrected "
+              "pipeline. Backscatter change shows that the surface or its moisture changed; it does not show what "
+              "changed, who changed it, or whether it was illegal. Water and radar layover/shadow can mimic activity.")
+
+
+@app.get("/sar/layers", summary="Precomputed Sentinel-1 activity and log-ratio layers (preliminary)")
+def sar_layers(aoi: Optional[str] = None):
+    where, params = _where({"aoi_id": aoi})
+    out = []
+    for r in rows(f"""SELECT * FROM layers WHERE {where} AND (kind LIKE 's1\\_%%' OR kind = 'figure_s1'
+                       OR kind LIKE 'sar%%') ORDER BY aoi_id, kind, acq_date NULLS LAST""", params):
+        product = next((k for k in SAR_PRODUCTS if r["layer_id"].endswith(k)), None)
+        out.append({**r, "url": "/files/" + r["path"], "product": product or r["kind"],
+                    "explanation": SAR_PRODUCTS.get(product) if product else None,
+                    "georeferenced": bool(r["overlay"]), "preliminary": True})
+    return {"layers": out, "count": len(out), "preliminary": True, "caveat": SAR_CAVEAT}
+
+
 @app.get("/reports/executive", summary="Executive report PDF for a district and period (flow F7, SIMULATED data)")
 def executive_report(district: Optional[str] = None, start: str = "2024-01", end: str = "2025-12",
                      format: str = Query("pdf", pattern="^(pdf|json)$")):
