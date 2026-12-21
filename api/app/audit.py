@@ -64,7 +64,7 @@ hits AS (
          ST_AsGeoJSON(ST_Centroid(c.geom), 6)::json AS centroid
   FROM zones z JOIN change_candidates c
     ON c.job_id = z.job_id AND ST_Intersects(c.geom, ST_Union(z.geom, z.ring))
-  WHERE c.review_status <> 'rejected'
+  WHERE c.review_status <> 'rejected' AND c.area_m2 >= %(min_candidate_m2)s
 )
 SELECT z.lease_id, z.aoi_id, z.district, z.mineral, z.lessee, z.valid_from, z.valid_to,
        z.planted_scenario, z.simulated, z.buffer_m, round((z.area_ha)::numeric, 2) AS lease_area_ha,
@@ -97,9 +97,15 @@ def classify(row: dict[str, Any], min_outside_m2: float) -> list[str]:
     return flags or ["no_change"]
 
 
+DEFAULT_MIN_CANDIDATE_M2 = 5000.0   # ignore small patches (field and crop noise in the baseline)
+DEFAULT_MIN_OUTSIDE_M2 = 10000.0    # 1 ha of outside change raises the flag
+
+
 def lease_audit(aoi: str | None = None, district: str | None = None, job_id: UUID | None = None,
-                buffer_m: int | None = None, min_outside_m2: float = 1000.0) -> dict[str, Any]:
-    params = {"aoi": aoi, "district": district, "job_id": job_id, "buffer_m": buffer_m}
+                buffer_m: int | None = None, min_outside_m2: float = DEFAULT_MIN_OUTSIDE_M2,
+                min_candidate_m2: float = DEFAULT_MIN_CANDIDATE_M2) -> dict[str, Any]:
+    params = {"aoi": aoi, "district": district, "job_id": job_id, "buffer_m": buffer_m,
+              "min_candidate_m2": min_candidate_m2}
     leases = rows(AUDIT_SQL, params)
     for rank, row in enumerate(leases, start=1):
         row["rank"] = rank
@@ -108,7 +114,7 @@ def lease_audit(aoi: str | None = None, district: str | None = None, job_id: UUI
                                               "method_version")} for r in leases if r["job_id"]}
     return {
         "filters": {"aoi": aoi, "district": district, "job_id": job_id, "buffer_m": buffer_m,
-                    "min_outside_m2": min_outside_m2},
+                    "min_outside_m2": min_outside_m2, "min_candidate_m2": min_candidate_m2},
         "runs": list(runs.values()),
         "lease_count": len(leases),
         "flagged_count": sum("outside_boundary_candidate" in r["flags"] for r in leases),

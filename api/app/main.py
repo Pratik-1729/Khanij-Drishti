@@ -555,8 +555,9 @@ def lease_audit_route(aoi: Optional[str] = None, district: Optional[str] = None,
                       job_id: Optional[UUID] = Query(None, description="one change.detect run; default latest per AOI"),
                       buffer_m: Optional[int] = Query(None, ge=10, le=5000,
                                                       description="outside ring width; default each lease's audit_buffer_m"),
-                      min_outside_m2: float = Query(1000, ge=0, description="outside area that raises a flag")):
-    return lease_audit(aoi, district, job_id, buffer_m, min_outside_m2)
+                      min_outside_m2: float = Query(10000, ge=0, description="outside area that raises a flag"),
+                      min_candidate_m2: float = Query(5000, ge=0, description="ignore smaller candidates")):
+    return lease_audit(aoi, district, job_id, buffer_m, min_outside_m2, min_candidate_m2)
 
 
 @app.get("/leases/{lease_id}", summary="One major-mineral lease with its audit buffer ring (SIMULATED)")

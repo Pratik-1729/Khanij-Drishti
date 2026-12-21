@@ -104,7 +104,7 @@ Base URL `http://localhost:8000` (or `/api` through the web container). Full doc
 | `GET /leases?aoi=&district=&mineral=&scenario=&active_on=YYYY-MM-DD` | SIMULATED major-mineral lease polygons (section 8) |
 | `GET /leases/{lease_id}` | one lease + its audit buffer ring (`audit_buffer_m` outside the boundary) |
 | `POST /change/detect` (multipart: `before`, `after` GeoTIFF, `aoi_id`, optional dates and thresholds) | 202 + `job_id`, `job_access_token`; result via `GET /jobs/{id}/result` (section 9) |
-| `GET /lease-audit?aoi=&district=&job_id=&buffer_m=&min_outside_m2=1000` | leases ranked by change outside their boundary (section 10) |
+| `GET /lease-audit?aoi=&district=&job_id=&buffer_m=&min_outside_m2=10000&min_candidate_m2=5000` | leases ranked by change outside their boundary (section 10) |
 | `GET /detections?aoi=&permit_id=&cls=&night=&inside_permit=` | detection points |
 | `GET /etp?permit_id=&district=&flag=night\|over_permit\|rapid_repeat` | e-TP rows |
 | `GET /layers?aoi=&kind=&overlay=true` | image list with `url`, `bounds`, `acq_date` |
@@ -139,7 +139,7 @@ Generated in code by `api/app/leases.py` and loaded with the rest of the seed da
 | `simulated` | always `true` |
 | geometry | MultiPolygon, EPSG:4326 |
 
-Boundaries sit near each AOI centre and are not traced from real mines. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded. Phase 6 adds quota, bulk density and royalty rate.
+Chandrapur boundaries are drawn around real Sentinel-2 change from the 2024-01-08 → 2025-12-28 run so the audit shows each planted case (101 outside, 102 inside only, 103 inside after expiry); Gadchiroli and Nagpur boundaries sit near the AOI centre. None is a real lease boundary. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded. Phase 6 adds quota, bulk density and royalty rate.
 
 ## 9. Change detection job (`change.detect/1`, Phase 5)
 
@@ -183,13 +183,13 @@ When a `change.detect` job completes, the worker also saves the run (`change_run
 - **inside** the lease polygon: expected mining activity, feeds L2 reconciliation;
 - in the **outside ring**, `buffer_m` wide around the boundary (default: the lease's `audit_buffer_m`, 500 m): a boundary-violation candidate.
 
-Candidates an officer has marked `rejected` are left out. Leases are ranked by outside area, then inside area.
+Candidates an officer has marked `rejected`, and candidates smaller than `min_candidate_m2` (default 5,000 m², which drops field and crop noise from the baseline), are left out. Leases are ranked by outside area, then inside area.
 
 Each lease row has: `rank`, lease fields (`lease_id`, `aoi_id`, `district`, `mineral`, `lessee`, `valid_from`, `valid_to`, `planted_scenario`, `simulated`, `lease_area_ha`), `buffer_m`, the run used (`job_id`, `before_date`, `after_date`, `method`, `method_version`), `inside_change_m2`, `outside_change_m2`, `candidates` (each with `candidate_id`, `inside_m2`, `outside_m2`, `change_score`, `review_status`, `centroid`) and `flags`:
 
 | Flag | Meaning |
 |---|---|
-| `outside_boundary_candidate` | outside-ring change ≥ `min_outside_m2` (default 1,000 m²) |
+| `outside_boundary_candidate` | outside-ring change ≥ `min_outside_m2` (default 10,000 m² = 1 ha) |
 | `inside_lease_activity` | some change inside the lease |
 | `activity_after_lease_expiry` | inside change and the after scene is later than `valid_to` |
 | `no_change` | a run exists but nothing above the thresholds |

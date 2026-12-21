@@ -2,8 +2,9 @@
 
 These are not real leases. Lease ids, lessees, boundaries, dates and the planted scenarios are made up
 so the lease-boundary audit (L1) and, later, dispatch reconciliation (L2) and the quota engine (L6)
-have known cases to find. Boundaries are placed near the AOI centre and are **not** aligned to any
-real mine boundary; before using one as a demo case, check it against the Sentinel-2 scenes.
+have known cases to find. Chandrapur boundaries are drawn around real Sentinel-2 change (see
+_ALIGNED_BOXES); Gadchiroli and Nagpur are placed near the AOI centre until their scenes are run.
+None of them is a real lease boundary.
 
 Every lease carries a `planted_scenario` so tests and the demo script know the expected outcome:
 
@@ -52,6 +53,21 @@ _LEASES = [
 ]
 
 
+# Chandrapur leases are drawn around real change from the first Compose run of change.detect/1
+# (S2 2024-01-08 vs 2025-12-28, dBSI/dNDVI baseline), so the demo audit shows each planted case on
+# real satellite change: 101 has a large change area spilling west of its boundary, 102 has change
+# only inside, and 103 (expired) has change inside after its expiry. (west, south, east, north), EPSG:4326.
+_ALIGNED_BOXES = {
+    "MH-CHD-ML-101": (79.2245, 20.0300, 79.2330, 20.0420),
+    "MH-CHD-ML-102": (79.2950, 19.9500, 79.3100, 19.9700),
+    "MH-CHD-ML-103": (79.2205, 19.9365, 79.2395, 19.9460),
+}
+
+
+def _box(west, south, east, north):
+    return [[west, south], [east, south], [east, north], [west, north], [west, south]]
+
+
 def _rectangle(centre_lon, centre_lat, width_km, height_km, rotation_deg):
     """A rotated rectangle as a closed lon/lat ring (good enough for kilometre-scale demo polygons)."""
     km_per_deg_lat = 110.574
@@ -74,7 +90,9 @@ def lease_features():
         lon, lat = aoi["center"]
         feats.append({
             "type": "Feature",
-            "geometry": {"type": "MultiPolygon", "coordinates": [[_rectangle(lon + dlon, lat + dlat, w_km, h_km, rot)]]},
+            "geometry": {"type": "MultiPolygon", "coordinates": [[
+                _box(*_ALIGNED_BOXES[lease_id]) if lease_id in _ALIGNED_BOXES
+                else _rectangle(lon + dlon, lat + dlat, w_km, h_km, rot)]]},
             "properties": {
                 "lease_id": lease_id,
                 "aoi_id": aoi_id,

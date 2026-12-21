@@ -32,8 +32,9 @@ class ClassifyTests(unittest.TestCase):
 
     def test_route_passes_filters(self):
         with patch.object(main, "lease_audit", return_value={}) as run:
-            main.lease_audit_route(aoi=None, district="Chandrapur", job_id=None, buffer_m=250, min_outside_m2=0)
-        run.assert_called_once_with(None, "Chandrapur", None, 250, 0)
+            main.lease_audit_route(aoi=None, district="Chandrapur", job_id=None, buffer_m=250, min_outside_m2=0,
+                                   min_candidate_m2=100)
+        run.assert_called_once_with(None, "Chandrapur", None, 250, 0, 100)
 
 
 def _square(lon, lat, half_deg):
@@ -76,7 +77,7 @@ class LeaseAuditPostgisTests(unittest.TestCase):
                   "summary": {"candidate_count": len(features)},
                   "candidates": {"type": "FeatureCollection", "features": [
                       {"type": "Feature", "geometry": g,
-                       "properties": {"candidate_id": f"C{i:04d}", "area_m2": 1, "review_status": "needs_review"}}
+                       "properties": {"candidate_id": f"C{i:04d}", "area_m2": 50000, "review_status": "needs_review"}}
                       for i, g in enumerate(features, start=1)]}}
         audit.store_change_run(job_id, result)
         audit.store_change_run(job_id, result)  # idempotent
