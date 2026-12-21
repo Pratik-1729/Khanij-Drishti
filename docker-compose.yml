@@ -93,6 +93,7 @@ services:
   worker:
     build: ./api
     environment:
+      DATA_DIR: /data
       DATABASE_URL: postgresql://khanij:${POSTGRES_PASSWORD:-khanij}@db:5432/khanij
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-kd_minio_admin}
@@ -104,6 +105,7 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-kd_worker}:${RABBITMQ_PASSWORD:-change-this-local-rabbit-secret}@rabbitmq:5672/%2F
     volumes:
       - ./api/app:/srv/app             # same code as the api; restart the worker after code changes
+      - ${DATA_DIR:-./data}:/data:ro   # stored DEMs for lease.volume jobs
     command: python -m app.worker
     depends_on:
       api: { condition: service_healthy }
