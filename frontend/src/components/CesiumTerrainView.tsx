@@ -539,7 +539,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       <div className="terrain-map-toolbar" role="toolbar" aria-label="Terrain map tools">
         <Popover.Root open={openTool === 'map'} onOpenChange={(open) => setOpenTool(open ? 'map' : null)}>
           <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label={t('basemap')} title={t('basemap')}><Layers3 size={15} /></Button></Popover.Trigger>
-          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="left" align="start" sideOffset={10}>
             <div className="terrain-popover-heading">{t('basemap')}</div>
             <div className="terrain-popover-actions" role="group" aria-label={t('basemap')}>
               <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_streets')}</Button>
@@ -550,7 +550,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         </Popover.Root>
         <Popover.Root open={openTool === 'view'} onOpenChange={(open) => setOpenTool(open ? 'view' : null)}>
           <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label="View controls" title="View controls"><Compass size={15} /></Button></Popover.Trigger>
-          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="left" align="start" sideOffset={10}>
             <div className="terrain-popover-heading">View controls</div>
             <div className="pitch-switch"><Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button><Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button></div>
           </Popover.Content></Popover.Portal>

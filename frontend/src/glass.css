@@ -18,14 +18,16 @@
    Text-heavy panels use the "strong" fill so contrast stays at WCAG AA over busy imagery.
    Falls back to solid cards when blur is unsupported or the user asks for less transparency. */
 :root {
-  --glass-fill:rgba(255,255,255,.80);
-  --glass-fill-strong:rgba(255,255,255,.86);
-  --glass-fill-soft:rgba(255,255,255,.55);
+  --glass-fill:rgba(255,255,255,.64);
+  --glass-fill-strong:rgba(255,255,255,.72);
+  --glass-fill-soft:rgba(255,255,255,.40);
+  --glass-fill-tool:rgba(255,255,255,.52);
+  --glass-sheen:linear-gradient(140deg, rgba(255,255,255,.55) 0%, rgba(255,255,255,.12) 42%, rgba(255,255,255,.04) 60%, rgba(255,255,255,.22) 100%);
   --glass-edge:rgba(255,255,255,.92);
   --glass-line:rgba(24,34,31,.10);
   --glass-highlight:inset 0 1px 0 rgba(255,255,255,.85);
   --glass-shadow:0 10px 34px rgba(20,37,29,.12), 0 1px 3px rgba(20,37,29,.06);
-  --glass-blur:blur(22px) saturate(180%) brightness(1.04);
+  --glass-blur:blur(26px) saturate(190%) brightness(1.06);
   --glass-ambient:
     radial-gradient(1100px 700px at 8% -10%, rgba(243,216,74,.20), transparent 60%),
     radial-gradient(900px 600px at 100% 0%, rgba(242,182,43,.12), transparent 55%),
@@ -36,6 +38,8 @@
   --glass-fill:rgba(24,27,30,.52);
   --glass-fill-strong:rgba(20,23,26,.72);
   --glass-fill-soft:rgba(30,34,38,.36);
+  --glass-fill-tool:rgba(24,27,30,.50);
+  --glass-sheen:linear-gradient(140deg, rgba(255,255,255,.08) 0%, rgba(255,255,255,0) 45%, rgba(255,255,255,.03) 100%);
   --glass-edge:rgba(255,255,255,.10);
   --glass-line:rgba(255,255,255,.08);
   --glass-highlight:inset 0 1px 0 rgba(255,255,255,.07);
@@ -129,4 +133,44 @@
 }
 @media (forced-colors:active) {
   .app-shell * { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
+}
+
+/* Sheen: a faint light gradient across glass surfaces, stronger in light mode. */
+.app-shell .pane, .app-shell .overview-page .side, .app-shell .overview-page .map-panel,
+.app-shell .overview-page .legend, .app-shell .geo-legend, .app-shell .terrain-analysis-stack,
+.app-shell .terrain-floating-tool-card, .app-shell .terrain-legend, .app-shell .terrain-inspection-card,
+.app-shell .terrain-profile-card, .app-shell .terrain-results-dock, .app-shell .metric-card,
+.app-shell .map-toolbar, .app-shell .terrain-map-wrap .map-control-stack, .app-shell .swipe-zoom {
+  background-image:var(--glass-sheen);
+}
+
+/* Map toolbars (district overview and terrain): compact glass. */
+.app-shell .map-toolbar,
+.app-shell .terrain-map-wrap .map-control-stack {
+  border:1px solid var(--glass-edge);
+  background-color:var(--glass-fill-tool);
+  box-shadow:var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter:var(--glass-blur);
+  backdrop-filter:var(--glass-blur);
+}
+.app-shell .map-toolbar .ui-button { border-color:transparent; background:transparent; }
+.app-shell .map-toolbar .ui-button:hover { background:var(--glass-fill-soft); }
+.app-shell .map-toolbar .ui-button[aria-pressed="true"], .app-shell .map-toolbar .ui-button.ui-button-primary { color:var(--primary-foreground); background:var(--primary); }
+
+/* Terrain: smaller vertical toolbar, centred on the right edge. */
+.app-shell .terrain-map-wrap .map-control-stack {
+  top:50%; right:12px; left:auto; bottom:auto; transform:translateY(-50%);
+  min-width:0; width:auto; gap:0; padding:4px; border-radius:12px; color:var(--foreground);
+}
+.app-shell .terrain-map-wrap .terrain-map-toolbar { gap:3px; }
+.app-shell .terrain-map-wrap .terrain-map-toolbar .terrain-tool-button {
+  width:30px; min-height:30px; border-radius:8px; border-color:transparent; background:transparent; box-shadow:none;
+}
+.app-shell .terrain-map-wrap .terrain-map-toolbar .terrain-tool-button svg { width:15px; height:15px; }
+.app-shell .terrain-map-wrap .terrain-map-toolbar .terrain-tool-button:hover,
+.app-shell .terrain-map-wrap .terrain-map-toolbar .terrain-tool-button[data-state="open"] { color:var(--foreground); background:var(--glass-fill-soft); border-color:var(--glass-edge); }
+.app-shell .terrain-map-wrap .terrain-map-toolbar .terrain-tool-button.ui-button-primary { color:var(--primary-foreground); background:var(--primary); }
+body .terrain-tool-popover {
+  border-color:var(--glass-edge); background-color:var(--glass-fill-strong); background-image:var(--glass-sheen);
+  box-shadow:var(--glass-highlight), var(--glass-shadow); -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur);
 }
