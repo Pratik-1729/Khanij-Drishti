@@ -781,6 +781,10 @@ SAR_PRODUCTS = {
     "max_change_heatmap": "Largest backscatter change between any two dates (dB): one-off events stand out.",
     "monsoon_minus_dry_dB": "Mean monsoon minus mean dry-season backscatter (dB): water and wet sand darken, "
                             "so seasonal river change dominates.",
+    "s1_VV_dB": "One Sentinel-1 date, VV backscatter in dB: bright = rough or metal surfaces (machinery, rubble), "
+                "dark = smooth or wet (water, wet sand).",
+    "s1_RGB_VV-VH-ratio": "One Sentinel-1 date as a VV / VH / ratio colour composite: helps tell vegetation from "
+                          "bare ground and water.",
 }
 SAR_CAVEAT = ("PRELIMINARY. Precomputed Sentinel-1 GRD figures, not yet from the Phase 9 calibrated, terrain-corrected "
               "pipeline. Backscatter change shows that the surface or its moisture changed; it does not show what "
@@ -793,7 +797,7 @@ def sar_layers(aoi: Optional[str] = None):
     out = []
     for r in rows(f"""SELECT * FROM layers WHERE {where} AND (kind LIKE 's1\\_%%' OR kind = 'figure_s1'
                        OR kind LIKE 'sar%%') ORDER BY aoi_id, kind, acq_date NULLS LAST""", params):
-        product = next((k for k in SAR_PRODUCTS if r["layer_id"].endswith(k)), None)
+        product = next((k for k in SAR_PRODUCTS if r["layer_id"].endswith(k) or r["kind"] == k), None)
         out.append({**r, "url": "/files/" + r["path"], "product": product or r["kind"],
                     "explanation": SAR_PRODUCTS.get(product) if product else None,
                     "georeferenced": bool(r["overlay"]), "preliminary": True})
