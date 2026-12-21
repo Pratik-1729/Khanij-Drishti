@@ -20,6 +20,8 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from . import assets as asset_store
+from .aois import AOIS
+from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
 from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
 from .migrations import apply_migrations
@@ -364,7 +366,56 @@ async def terrain_analyze(
             "source_assets": [{"role": role, **source} for role, source in zip(("before", "after"), sources)]}
 
 
-@app.get("/jobs/{job_id}/result", summary="Fetch a completed terrain result using its bearer capability")
+@app.post("/change/detect", status_code=202,
+          summary="Queue a before/after Sentinel-2 scene pair for change detection (change.detect/1)")
+async def change_detect(
+    before: UploadFile = File(..., description="Earlier Sentinel-2 L2A GeoTIFF (B02,B03,B04,B08,B8A,B11,B12,SCL)"),
+    after: UploadFile = File(..., description="Later Sentinel-2 L2A GeoTIFF of the same AOI"),
+    aoi_id: str = Form(..., description="AOI id, e.g. CG_Korba_Gevra_coal"),
+    before_date: Optional[date] = Form(None, description="Acquisition date of the before scene"),
+    after_date: Optional[date] = Form(None, description="Acquisition date of the after scene"),
+    dbsi_min: float = Form(CHANGE_DEFAULTS["dbsi_min"], ge=0, le=1),
+    dndvi_max: float = Form(CHANGE_DEFAULTS["dndvi_max"], ge=-1, le=0),
+    min_valid_fraction: float = Form(CHANGE_DEFAULTS["min_valid_fraction"], gt=0, le=1),
+    min_area_m2: float = Form(CHANGE_DEFAULTS["min_area_m2"], ge=0, le=1_000_000),
+    reflectance_offset: float = Form(CHANGE_DEFAULTS["reflectance_offset"], ge=-2000, le=0),
+):
+    """Store both scenes privately (SHA-256), then queue the change worker. Poll /jobs/{id} and read
+    /jobs/{id}/result for candidate polygons. Candidates are for officer review, not findings."""
+    if aoi_id not in AOIS:
+        raise HTTPException(422, f"Unknown AOI {aoi_id!r}.")
+    if before_date and after_date and after_date <= before_date:
+        raise HTTPException(422, "after_date must be later than before_date.")
+    _require_tiff(before)
+    _require_tiff(after)
+    before_bytes = await before.read(ASSET_MAX_BYTES + 1)
+    after_bytes = await after.read(ASSET_MAX_BYTES + 1)
+    if len(before_bytes) > ASSET_MAX_BYTES or len(after_bytes) > ASSET_MAX_BYTES:
+        raise HTTPException(413, f"Each scene must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
+    detector = {"dbsi_min": dbsi_min, "dndvi_max": dndvi_max, "min_valid_fraction": min_valid_fraction,
+                "min_area_m2": min_area_m2, "reflectance_offset": reflectance_offset}
+    job_id, job_token = await run_in_threadpool(
+        asset_store.create_job, "change.detect", {"aoi_id": aoi_id, "detector": detector})
+    sources = await _persist_job_sources(job_id, [
+        ("before", before, before_bytes, {"aoi_id": aoi_id, "acquisition_date": before_date and before_date.isoformat()}),
+        ("after", after, after_bytes, {"aoi_id": aoi_id, "acquisition_date": after_date and after_date.isoformat()}),
+    ], "imagery")
+    await run_in_threadpool(asset_store.finish_job, job_id, "queued", 5,
+                            {"message": "Scenes stored; waiting for the change-detection worker."})
+    try:
+        await run_in_threadpool(publish_envelope, JobEnvelope.create(job_id, "change.detect"))
+    except Exception as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "queue_unavailable",
+                                "Change detection could not be queued. Source scenes are retained.")
+        logger.exception("Could not queue change detection", extra={"job_id": str(job_id)})
+        raise HTTPException(503, "Change worker queue is unavailable. The scenes were stored; retry the task.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "contract_version": "change.detect/1",
+            "message": "Scenes stored privately. Change detection is queued.",
+            "source_assets": [{"role": role, **source} for role, source in zip(("before", "after"), sources)]}
+
+
+@app.get("/jobs/{job_id}/result", summary="Fetch a completed job result (terrain or change.detect) using its bearer capability")
 def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-Token")):
     try:
         result = asset_store.get_job_result(job_id, job_token)
@@ -377,7 +428,7 @@ def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-T
         if not job:
             raise HTTPException(404, "Job not found.")
         if job["status"] != "complete":
-            raise HTTPException(409, "Terrain result is not ready yet.")
+            raise HTTPException(409, "Job result is not ready yet.")
         raise HTTPException(404, "This job has no downloadable result.")
     return JSONResponse(result)
 

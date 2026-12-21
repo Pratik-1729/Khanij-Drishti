@@ -1,4 +1,4 @@
-"""RabbitMQ worker for validation and the Phase 3 no-op queue demonstration."""
+"""RabbitMQ worker: demo, terrain mesh/compare and change.detect jobs."""
 from __future__ import annotations
 
 import logging
@@ -13,6 +13,7 @@ from uuid import UUID
 import pika
 
 from . import assets
+from .change import ChangeInputError, detect_change, validate_change_result
 from .config import RABBITMQ_URL
 from .db import pool
 from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
@@ -221,6 +222,35 @@ def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
                 "message_id": envelope.message_id})
 
 
+def run_change_detect(envelope: JobEnvelope, parameters: dict) -> None:
+    """change.detect/1: before/after Sentinel-2 scenes from MinIO -> candidate change polygons."""
+    job_id = UUID(envelope.job_id)
+    sources = assets.get_job_source_objects(job_id)
+    if not {"before", "after"}.issubset(sources):
+        raise ChangeInputError("The job is missing one or both persisted source scenes.")
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 20, "validating")
+    before = _read_private_object(sources["before"])
+    after = _read_private_object(sources["after"])
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 40)
+    result = detect_change(before, after, parameters.get("detector"), parameters.get("aoi_id"),
+                           assets.get_job_source_metadata(job_id))
+    validate_change_result(result)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    check_cancelled(envelope.job_id)
+    assets.update_job_asset_status(job_id, "validated")
+    assets.finish_job(job_id, "complete", 100, {
+        "contract_version": result["contract_version"], "aoi_id": result["aoi_id"],
+        "method": {k: result["method"][k] for k in ("name", "version")},
+        **result["summary"], "warnings": result["warnings"], "result_available": True,
+    })
+    logger.info("Change detection completed", extra={"job_id": envelope.job_id,
+                "message_id": envelope.message_id})
+
+
 def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
     if envelope.job_type != "demo.noop":
         raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
@@ -306,6 +336,8 @@ def on_message(channel, method, properties, body: bytes) -> None:
             run_terrain_compare(envelope, parameters)
         elif envelope.job_type == "terrain.mesh":
             run_terrain_mesh(envelope)
+        elif envelope.job_type == "change.detect":
+            run_change_detect(envelope, parameters)
         else:
             raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
         channel.basic_ack(delivery_tag=method.delivery_tag)
@@ -313,10 +345,11 @@ def on_message(channel, method, properties, body: bytes) -> None:
         assets.finish_job(UUID(envelope.job_id), "cancelled", 100, {"message": "Cancelled by requester."},
                           "job_cancelled", str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
-    except TerrainInputError as exc:
-        logger.info("Terrain input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
+    except (TerrainInputError, ChangeInputError) as exc:
+        logger.info("Job input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
         assets.update_job_asset_status(UUID(envelope.job_id), "rejected")
-        error_code = "invalid_geotiff_pair" if envelope.job_type == "terrain.compare" else "invalid_geotiff"
+        error_code = {"terrain.compare": "invalid_geotiff_pair", "change.detect": "invalid_scene_pair"}.get(
+            envelope.job_type, "invalid_geotiff")
         assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, error_code, str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as exc:

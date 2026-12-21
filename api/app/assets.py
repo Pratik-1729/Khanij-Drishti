@@ -153,6 +153,17 @@ def get_job_source_objects(job_id: UUID) -> dict[str, str]:
            WHERE ja.job_id=%s AND a.deleted_at IS NULL ORDER BY ja.ordinal""", (job_id,))}
 
 
+def get_job_source_metadata(job_id: UUID) -> dict[str, dict]:
+    """Lineage for each source role: asset id, original filename, SHA-256 and acquisition date."""
+    return {item["role"]: {"asset_id": str(item["asset_id"]), "filename": item["original_filename"],
+                           "sha256": item["sha256"],
+                           "acquired": item["acquisition_date"].isoformat() if item["acquisition_date"] else None}
+            for item in rows(
+                """SELECT ja.role, a.asset_id, a.original_filename, a.sha256, a.acquisition_date
+                   FROM job_assets ja JOIN assets a USING (asset_id)
+                   WHERE ja.job_id=%s AND a.deleted_at IS NULL ORDER BY ja.ordinal""", (job_id,))}
+
+
 def store_job_result(job_id: UUID, result: dict) -> None:
     object_key = f"derived/{job_id}/terrain-result.json"
     payload = json.dumps(result, separators=(",", ":"), allow_nan=False).encode("utf-8")

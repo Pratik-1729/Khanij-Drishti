@@ -103,6 +103,7 @@ Base URL `http://localhost:8000` (or `/api` through the web container). Full doc
 | `GET /permits/{permit_id}` | permit + e-TP summary + monthly trips + alert ids |
 | `GET /leases?aoi=&district=&mineral=&scenario=&active_on=YYYY-MM-DD` | SIMULATED major-mineral lease polygons (section 8) |
 | `GET /leases/{lease_id}` | one lease + its audit buffer ring (`audit_buffer_m` outside the boundary) |
+| `POST /change/detect` (multipart: `before`, `after` GeoTIFF, `aoi_id`, optional dates and thresholds) | 202 + `job_id`, `job_access_token`; result via `GET /jobs/{id}/result` (section 9) |
 | `GET /detections?aoi=&permit_id=&cls=&night=&inside_permit=` | detection points |
 | `GET /etp?permit_id=&district=&flag=night\|over_permit\|rapid_repeat` | e-TP rows |
 | `GET /layers?aoi=&kind=&overlay=true` | image list with `url`, `bounds`, `acq_date` |
@@ -138,3 +139,38 @@ Generated in code by `api/app/leases.py` and loaded with the rest of the seed da
 | geometry | MultiPolygon, EPSG:4326 |
 
 Boundaries sit near each AOI centre and are not traced from real mines. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded. Phase 6 adds quota, bulk density and royalty rate.
+
+## 9. Change detection job (`change.detect/1`, Phase 5)
+
+The contract between whatever detects change (today the dBSI/dNDVI baseline in `api/app/change.py`, later a trained M1/M2 model) and the API, lease audit and UI. A new detector must return this shape; the worker checks it with `validate_change_result` before storing it.
+
+**Request.** `POST /change/detect`, multipart form:
+
+| Field | Required | Default | Meaning |
+|---|---|---|---|
+| `before`, `after` | yes | | Sentinel-2 L2A GeoTIFFs of the same AOI, projected metre CRS (UTM). Bands named `B02,B04,B08,B11,SCL` in the band descriptions, or the data-pack order `B02,B03,B04,B08,B8A,B11,B12,SCL`. Max 100 MB, 25 M pixels each. |
+| `aoi_id` | yes | | One of `GET /aois` |
+| `before_date`, `after_date` | no | | `YYYY-MM-DD`; after must be later |
+| `dbsi_min` | no | 0.1 | changed if dBSI is above this |
+| `dndvi_max` | no | -0.15 | and dNDVI is below this |
+| `min_valid_fraction` | no | 0.6 | reject a scene with fewer clear SCL pixels (classes 2, 4, 5, 6, 7, 11) |
+| `min_area_m2` | no | 2000 | drop smaller polygons |
+| `reflectance_offset` | no | 0 | use -1000 for L2A processing baseline 04.00+ scenes |
+
+Both scenes are stored in MinIO with SHA-256 before the job is queued. The RabbitMQ envelope carries only `job_id` and `job_type = change.detect`. Job status follows the usual flow: `queued → validating → processing → complete`, or `rejected` with `error_code = invalid_scene_pair` (for example too cloudy or wrong bands), or `failed` after retries.
+
+**Result** (`GET /jobs/{id}/result` with `X-Job-Token`):
+
+| Key | Content |
+|---|---|
+| `contract_version` | `change.detect/1` |
+| `job_type`, `aoi_id` | `change.detect`, the AOI |
+| `method` | `name` (`s2_dbsi_dndvi`), `version`, `parameters` actually used, `valid_scl_classes` |
+| `sources` | `[before, after]`: `role`, `filename`, `acquired`, `sha256`, `asset_id`, `crs`, size, `resolution_m`, `valid_fraction` |
+| `grid` | analysis grid (the before scene): `crs`, `resolution_m`, `width`, `height`, `bounds_wgs84` |
+| `summary` | `valid_overlap_fraction`, `changed_pixels`, `changed_area_m2`, `candidate_count`, `candidate_area_m2` |
+| `candidates` | GeoJSON FeatureCollection of Polygons (EPSG:4326), largest first |
+| `artifacts` | reserved for MinIO change-mask references (next task) |
+| `warnings`, `disclaimer` | resampling, truncation, reflectance-offset notes; "not a finding" text for the UI |
+
+Candidate properties: `candidate_id` (`C0001`…), `area_m2`, `pixel_count`, `mean_dbsi`, `mean_dndvi`, `change_score` (0 to 1, ranks candidates within one job only), `confidence` (null for the baseline, 0 to 1 only from a calibrated model), `lease_id` and `inside_lease` (filled by the lease audit, null here), `review_status` (`needs_review`, `accepted`, `rejected`, `edited`), `simulated`.
