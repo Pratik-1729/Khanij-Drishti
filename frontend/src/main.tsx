@@ -11,6 +11,8 @@ import '@fontsource/noto-sans-devanagari/devanagari-500.css';
 import '@fontsource/noto-sans-devanagari/devanagari-600.css';
 import '@fontsource/noto-sans-devanagari/devanagari-700.css';
 import './styles.css';
+import './screens.css';
+import './glass.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -3,7 +3,6 @@ import { Activity, GitCompareArrows, LayoutDashboard, ListOrdered, Mountain, Pan
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
-import './screens.css';
 
 const TerrainWorkbench = lazy(() => import('./components/TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
 const OperationsDashboard = lazy(() => import('./components/OperationsDashboard'));
