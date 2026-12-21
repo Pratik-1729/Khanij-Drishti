@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, FolderOpen, Gavel, GitCompareArrows, MonitorDot, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
+import { Activity, Box, FolderOpen, Gavel, GitCompareArrows, MonitorDot, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
@@ -12,6 +12,7 @@ const Reconciliation = lazy(() => import('./components/Reconciliation'));
 const CommandCentre = lazy(() => import('./components/CommandCentre'));
 const HaltQueue = lazy(() => import('./components/HaltQueue'));
 const Cases = lazy(() => import('./components/Cases'));
+const LeaseTwin = lazy(() => import('./components/LeaseTwin'));
 const OFFICER = 'DMO (demo officer)';
 type Theme = 'light' | 'dark';
 
@@ -72,6 +73,9 @@ export default function App() {
           <button type="button" className={view === 'recon' ? 'active' : ''} aria-label={t('nav_reconciliation')} title={t('nav_reconciliation')} aria-current={view === 'recon' ? 'page' : undefined} onClick={() => setView('recon')}>
             <Scale size={18} /><span>{t('nav_reconciliation')}</span>
           </button>
+          <button type="button" className={view === 'twin' ? 'active' : ''} aria-label={t('nav_twin')} title={t('nav_twin')} aria-current={view === 'twin' ? 'page' : undefined} onClick={() => setView('twin')}>
+            <Box size={18} /><span>{t('nav_twin')}</span>
+          </button>
           <button type="button" className={view === 'halts' ? 'active' : ''} aria-label={t('nav_halts')} title={t('nav_halts')} aria-current={view === 'halts' ? 'page' : undefined} onClick={() => setView('halts')}>
             <Gavel size={18} /><span>{t('nav_halts')}</span>
           </button>
@@ -97,6 +101,7 @@ export default function App() {
               onReviewChange={(id) => { setLeaseId(id); setView('change'); }} />}
             {view === 'iccc' && <CommandCentre district={district} onLease={setLeaseId}
               onOpen={(v, id) => { if (id) setLeaseId(id); setView(v); }} />}
+            {view === 'twin' && <LeaseTwin district={district} leaseId={leaseId} onLease={setLeaseId} theme={theme} onOpen={setView} />}
             {view === 'halts' && <HaltQueue district={district} officer={OFFICER} onOpenCase={(id) => { setCaseId(id); setView('cases'); }} />}
             {view === 'cases' && <Cases district={district} officer={OFFICER} caseId={caseId} onCase={setCaseId} />}
             {view === 'recon' && <Reconciliation district={district} leaseId={leaseId} onLease={setLeaseId} />}
