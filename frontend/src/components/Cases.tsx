@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Circle, CircleDot, Clock3, FileText, Fingerprint, History, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, CircleDot, Clock3, Download, FileText, Fingerprint, History, ShieldCheck, XCircle } from 'lucide-react';
 import { caseApi, type CaseDetail, type CaseDoc, type CaseFact, type CaseListItem } from '../api';
 import { useI18n } from '../i18n';
 import { SimTag } from './leaseShared';
@@ -142,6 +142,8 @@ export default function Cases({ district, officer, caseId, onCase }: {
               <p lang={uiLang}>{uiLang === 'mr' ? f.statement_mr : f.statement_en}</p>
               <div className="fact-foot">
                 <span className="muted">{f.sources.length} {t('source_records')}{f.reviewed_by ? ` · ${f.reviewed_by}` : ''}</span>
+                {typeof f.data?.evidence_sha256 === 'string' && <a className="link-btn" href={caseApi.evidenceUrl(detail.case_id, f.fact_id)}
+                  download title={`SHA-256 ${f.data.evidence_sha256}`}><Download size={13} /> {t('evidence_file')}</a>}
                 {f.status === 'proposed' && !closed && <div className="seg" role="radiogroup" aria-label={`${f.fact_id} ${t('decision')}`}>
                   {(['approve', 'reject'] as const).map((d) => <button key={d} type="button" role="radio" aria-checked={picked[f.fact_id] === d}
                     className={picked[f.fact_id] === d ? 'on' : ''}

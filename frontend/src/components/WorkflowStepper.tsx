@@ -5,7 +5,7 @@ const steps = ['workflow_monitor', 'workflow_change', 'workflow_volume', 'workfl
 
 export function WorkflowStepper({ view }: { view: AppView }) {
   const { t } = useI18n();
-  const current = view === 'operations' || view === 'iccc' ? 1 : view === 'terrain' || view === 'twin' ? 3 : view === 'recon' ? 4 : view === 'halts' || view === 'cases' ? 5 : 2;
+  const current = view === 'system' ? 0 : view === 'operations' || view === 'iccc' ? 1 : view === 'terrain' || view === 'twin' ? 3 : view === 'recon' ? 4 : view === 'halts' || view === 'cases' ? 5 : 2;
   return (
     <nav className="workflow-strip" aria-label={t('workflow_label')}>
       <ol>

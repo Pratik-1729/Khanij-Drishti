@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, Box, FolderOpen, Gavel, GitCompareArrows, MonitorDot, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
+import { Activity, Box, FolderOpen, Gavel, GitCompareArrows, MonitorDot, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, Server, ShieldCheck } from 'lucide-react';
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
 
 const TerrainWorkbench = lazy(() => import('./components/TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
 const AlertsMap = lazy(() => import('./components/AlertsMap'));
+const SystemPage = lazy(() => import('./components/SystemPage'));
 const LeaseAudit = lazy(() => import('./components/LeaseAudit'));
 const ChangeReview = lazy(() => import('./components/ChangeReview'));
 const Reconciliation = lazy(() => import('./components/Reconciliation'));
@@ -88,6 +89,9 @@ export default function App() {
           <button type="button" className={view === 'cases' ? 'active' : ''} aria-label={t('nav_cases')} title={t('nav_cases')} aria-current={view === 'cases' ? 'page' : undefined} onClick={() => setView('cases')}>
             <FolderOpen size={18} /><span>{t('nav_cases')}</span>
           </button>
+          <button type="button" className={view === 'system' ? 'active' : ''} aria-label={t('nav_system')} title={t('nav_system')} aria-current={view === 'system' ? 'page' : undefined} onClick={() => setView('system')}>
+            <Server size={18} /><span>{t('nav_system')}</span>
+          </button>
         </nav>
         <div className="sidebar-bottom">
           <div className="environment-chip"><span className="environment-dot" /><span>{t('sample_environment')}</span></div>
@@ -109,6 +113,7 @@ export default function App() {
               onOpen={(v, id) => { if (id) setLeaseId(id); setView(v); }} />}
             {view === 'twin' && <LeaseTwin district={district} leaseId={leaseId} onLease={setLeaseId} theme={theme} onOpen={setView} />}
             {view === 'halts' && <HaltQueue district={district} officer={OFFICER} onOpenCase={(id) => { setCaseId(id); setView('cases'); }} />}
+            {view === 'system' && <SystemPage />}
             {view === 'cases' && <Cases district={district} officer={OFFICER} caseId={caseId} onCase={setCaseId} />}
             {view === 'recon' && <Reconciliation district={district} leaseId={leaseId} onLease={setLeaseId} />}
             {view === 'change' && <ChangeReview district={district} officer={OFFICER} leaseId={leaseId} onLease={setLeaseId} theme={theme} />}

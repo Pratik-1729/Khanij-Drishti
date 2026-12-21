@@ -369,3 +369,23 @@ older) on a shared UTM grid and returns:
 the server (client numbers are never trusted), stores the summary as `cases/<case_id>/terrain_<fact_id>.json`
 with its SHA-256, and adds a `terrain_volume` fact with status `proposed` in English and Marathi. A notice
 uses it only after an officer approves it. Fails with 409 if the case is closed or for another lease.
+
+**Survey DEMs (officer uploads).** `POST /leases/{id}/survey-dems` (multipart: `dem` GeoTIFF, `survey_date`
+YYYY-MM-DD not in the future, `officer`, optional `vertical_datum`) stores the file privately in MinIO with
+its SHA-256, tagged with the lease (`assets.metadata.source = "survey"`, no retention expiry). It must be a
+valid single-band raster that overlaps the lease (422 otherwise). It is then listed by
+`GET /leases/{id}/dems` with `source: "survey"`, `name: "survey:<asset_id>"`, `period` = survey date,
+`sha256`, `uploaded_by`, and `sigma_m` 0.3 as the fallback. Every entry carries `source` (`stored`|`survey`)
+and `sort_key`; the list is ordered by `sort_key`. `DELETE /leases/{id}/survey-dems/{asset_id}` soft-deletes
+one, and fails with 409 if any case fact uses it. Source ids in results are
+`survey-dem:<asset_id>:sha256:<sha>` for surveys and `dem:<aoi_id>/<file>` for stored models.
+
+**Volume as a worker job.** `POST /leases/{id}/volume-jobs` (same body as `/volume`) queues `lease.volume`
+and returns 202 `{job_id, job_access_token, status, volume_version}`; poll `GET /jobs/{id}` and read
+`GET /jobs/{id}/result` with the `X-Job-Token` header. It returns 503 if the queue is down; the screen then
+falls back to the synchronous `/volume`. Results also include `days_between` and `patches`: the largest cut
+patches inside the lease or ring (`id`, `zone`, `volume_m3` at full depth, `area_m2`, `max_depth_m`, `center`).
+
+**Evidence download.** `GET /cases/{case_id}/facts/{fact_id}/evidence` returns the stored evidence JSON of a
+fact (for example a terrain volume) with `Content-Disposition` and `X-Evidence-SHA256`; 404 if the fact has
+no evidence file.

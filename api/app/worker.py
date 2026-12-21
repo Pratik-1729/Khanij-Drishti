@@ -1,4 +1,4 @@
-"""RabbitMQ worker: demo, terrain mesh/compare and change.detect jobs."""
+"""RabbitMQ worker: demo, terrain mesh/compare, change.detect, permits.verify and lease.volume jobs."""
 from __future__ import annotations
 
 import logging
@@ -284,6 +284,29 @@ def run_permits_verify(envelope: JobEnvelope, parameters: dict) -> None:
     logger.info("Permit verification completed", extra={"job_id": envelope.job_id})
 
 
+def run_lease_volume(envelope: JobEnvelope, parameters: dict) -> None:
+    """lease.volume/1: cut and fill inside a lease and its audit ring from two DEMs (stored or survey)."""
+    from . import lease_volume
+    job_id = UUID(envelope.job_id)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 20, "processing")
+    lease, ring = lease_volume.lease_with_ring(parameters["lease_id"])
+    try:
+        result = lease_volume.lease_volume(lease, ring, parameters["before"], parameters["after"],
+                                           parameters.get("min_change_m"))
+    except lease_volume.VolumeError as exc:
+        raise TerrainInputError(str(exc)) from exc
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    assets.finish_job(job_id, "complete", 100, {
+        "volume_version": result["volume_version"], "lease_id": result["lease_id"],
+        "lease_cut_m3": result["zones"]["lease"]["cut_m3"], "ring_cut_m3": result["zones"]["ring"]["cut_m3"],
+        "result_available": True,
+    })
+    logger.info("Lease volume completed", extra={"job_id": envelope.job_id})
+
+
 def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
     if envelope.job_type != "demo.noop":
         raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
@@ -373,6 +396,8 @@ def on_message(channel, method, properties, body: bytes) -> None:
             run_change_detect(envelope, parameters)
         elif envelope.job_type == "permits.verify":
             run_permits_verify(envelope, parameters)
+        elif envelope.job_type == "lease.volume":
+            run_lease_volume(envelope, parameters)
         else:
             raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
         channel.basic_ack(delivery_tag=method.delivery_tag)
@@ -384,7 +409,7 @@ def on_message(channel, method, properties, body: bytes) -> None:
         logger.info("Job input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
         assets.update_job_asset_status(UUID(envelope.job_id), "rejected")
         error_code = {"terrain.compare": "invalid_geotiff_pair", "change.detect": "invalid_scene_pair",
-                      "permits.verify": "lease_not_found"}.get(
+                      "permits.verify": "lease_not_found", "lease.volume": "invalid_dem_pair"}.get(
             envelope.job_type, "invalid_geotiff")
         assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, error_code, str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)

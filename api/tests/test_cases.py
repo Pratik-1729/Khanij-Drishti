@@ -165,6 +165,77 @@ class CaseFlowPostgisTests(unittest.TestCase):
         actions = [e["action"] for e in cases.audit_trail(case["case_id"])]
         self.assertIn("fact_added", actions)
 
+    def test_survey_dems_volume_fact_and_delete_guard(self):
+        import io
+        import numpy as np
+        from fastapi import HTTPException
+        from rasterio.io import MemoryFile
+        from rasterio.transform import from_bounds
+        from api.app import assets, lease_volume, main, storage
+        lease, ring = lease_volume.lease_with_ring("MH-CHD-ML-101")
+        xs = [c[0] for r in ring["coordinates"] for c in r] if ring["type"] == "Polygon" else \
+             [c[0] for p in ring["coordinates"] for r in p for c in r]
+        ys = [c[1] for r in ring["coordinates"] for c in r] if ring["type"] == "Polygon" else \
+             [c[1] for p in ring["coordinates"] for r in p for c in r]
+        w, e, s_, n = min(xs) - 0.01, max(xs) + 0.01, min(ys) - 0.01, max(ys) + 0.01
+        lc = lease_volume._rings(lease["geometry"])[0]
+        cx, cy = sum(c[0] for c in lc) / len(lc), sum(c[1] for c in lc) / len(lc)
+        size = 200
+
+        def tif(pit: float) -> bytes:
+            arr = np.full((size, size), 200.0, dtype="float32")
+            col = int((cx - w) / (e - w) * size); row = int((n - cy) / (n - s_) * size)
+            arr[row - 5:row + 5, col - 5:col + 5] -= pit
+            with MemoryFile() as mf:
+                with mf.open(driver="GTiff", width=size, height=size, count=1, dtype="float32", crs="EPSG:4326",
+                             transform=from_bounds(w, s_, e, n, size, size), nodata=-9999) as ds:
+                    ds.write(arr, 1)
+                return mf.read()
+
+        objects = {}
+
+        def put_asset(stream, filename, content_type, max_bytes):
+            from uuid import uuid4
+            aid = uuid4(); key = f"raw/{aid}/{filename}"; data = stream.read(); objects[key] = data
+            return {"asset_id": aid, "object_key": key, "filename": filename, "media_type": "image/tiff",
+                    "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+        class Body:
+            def __init__(self, d): self.d = d
+            def read(self): return self.d
+            def close(self): pass
+            def release_conn(self): pass
+
+        import hashlib
+        with patch.object(assets, "put_asset", side_effect=put_asset), \
+             patch.object(assets, "remove_object", side_effect=lambda k: objects.pop(k, None)), \
+             patch.object(storage, "get_object", side_effect=lambda k: Body(objects[k])), \
+             patch.object(lease_volume, "DEM_DIR", Path("/nonexistent")):
+            names = []
+            for d, pit in (("2024-03-01", 0.0), ("2025-03-01", 8.0)):
+                data = tif(pit)
+                raster = lease_volume.check_survey_dem(lease, data)
+                out = assets.store_lease_dem(io.BytesIO(data), f"survey_{d}.tif", "MH-CHD-ML-101", "MH_Chandrapur_coal",
+                                             d, "Surveyor", raster)
+                names.append(f"survey:{out['asset_id']}")
+            dems = lease_volume.available_dems(lease)
+            self.assertEqual([x["name"] for x in dems], names)
+            self.assertEqual(dems[0]["source"], "survey")
+            vol = lease_volume.lease_volume(lease, ring, names[0], names[1])
+            self.assertGreater(vol["zones"]["lease"]["cut_m3"], 0)
+            self.assertTrue(vol["sources"][0].startswith("survey-dem:"))
+            case = self.cases.create_case("MH-CHD-ML-101", "DMO Chandrapur")
+            self.cases.add_terrain_fact(case["case_id"], "DMO Chandrapur", vol)
+            payload, sha = self.cases.fact_evidence(case["case_id"], self.cases.get_case(case["case_id"])["facts"][-1]["fact_id"])
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), sha)
+            with self.assertRaises(HTTPException) as ctx:
+                main.delete_survey_dem("MH-CHD-ML-101", names[1].split(":", 1)[1])
+            self.assertEqual(ctx.exception.status_code, 409)
+            spare = assets.store_lease_dem(io.BytesIO(tif(0)), "spare.tif", "MH-CHD-ML-101", "MH_Chandrapur_coal",
+                                           "2025-06-01", "Surveyor", {"crs": "EPSG:4326"})
+            self.assertEqual(main.delete_survey_dem("MH-CHD-ML-101", spare["asset_id"])["deleted"], spare["asset_id"])
+            self.assertNotIn(f"survey:{spare['asset_id']}", [x["name"] for x in lease_volume.available_dems(lease)])
+
     def test_full_flow(self):
         import hashlib
         import json

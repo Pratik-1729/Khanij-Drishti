@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -896,16 +896,54 @@ def lease_detail(lease_id: str):
 
 
 def _lease_and_ring(lease_id: str) -> tuple[dict, dict]:
-    detail = lease_detail(lease_id)
-    return detail["lease"], detail["audit_buffer"]["geometry"]
+    try:
+        return lease_volume.lease_with_ring(lease_id)
+    except LeaseNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
-@app.get("/leases/{lease_id}/dems", summary="Stored DEMs that cover a lease's area, oldest first")
+@app.get("/leases/{lease_id}/dems", summary="Elevation models for a lease: stored global DEMs and uploaded surveys, oldest first")
 def lease_dems(lease_id: str):
     lease, _ = _lease_and_ring(lease_id)
-    aoi = lease["properties"].get("aoi_id")
-    return {"lease_id": lease_id, "aoi_id": aoi, "dems": lease_volume.stored_dems(aoi),
-            "vintage_note": lease_volume.VINTAGE_NOTE}
+    return {"lease_id": lease_id, "aoi_id": lease["properties"].get("aoi_id"),
+            "dems": lease_volume.available_dems(lease), "vintage_note": lease_volume.VINTAGE_NOTE}
+
+
+@app.post("/leases/{lease_id}/survey-dems", status_code=201, summary="Upload a survey DEM for one lease (kept privately in MinIO)")
+async def upload_survey_dem(lease_id: str, dem: UploadFile = File(..., description="Survey elevation GeoTIFF"),
+                            survey_date: date = Form(..., description="Date the survey was flown or measured"),
+                            officer: str = Form(...), vertical_datum: Optional[str] = Form(None)):
+    if not officer.strip():
+        raise HTTPException(422, "Officer name is required.")
+    if survey_date > date.today():
+        raise HTTPException(422, "Survey date cannot be in the future.")
+    lease, _ = _lease_and_ring(lease_id)
+    _require_tiff(dem)
+    data = await dem.read(ASSET_MAX_BYTES + 1)
+    if len(data) > ASSET_MAX_BYTES:
+        raise HTTPException(413, f"DEM upload must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
+    try:
+        raster = await run_in_threadpool(lease_volume.check_survey_dem, lease, data)
+        stored = await run_in_threadpool(asset_store.store_lease_dem, BytesIO(data), dem.filename, lease_id,
+                                         lease["properties"].get("aoi_id"), survey_date.isoformat(),
+                                         officer.strip(), raster, vertical_datum)
+    except (lease_volume.VolumeError, TerrainInputError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ObjectStoreError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {**stored, "name": f"{lease_volume.SURVEY_PREFIX}{stored['asset_id']}", "survey_date": survey_date.isoformat()}
+
+
+@app.delete("/leases/{lease_id}/survey-dems/{asset_id}", summary="Delete an uploaded survey DEM that no case fact uses")
+def delete_survey_dem(lease_id: str, asset_id: UUID):
+    name = f"{lease_volume.SURVEY_PREFIX}{asset_id}"
+    used = one("""SELECT case_id, fact_id FROM case_facts WHERE kind='terrain_volume'
+                  AND (data->>'before' = %s OR data->>'after' = %s) LIMIT 1""", (name, name))
+    if used:
+        raise HTTPException(409, f"{used['case_id']} fact {used['fact_id']} uses this DEM as evidence; it cannot be deleted.")
+    if not asset_store.delete_lease_dem(lease_id, asset_id):
+        raise HTTPException(404, "Survey DEM not found for this lease.")
+    return {"deleted": str(asset_id)}
 
 
 class LeaseVolumeBody(BaseModel):
@@ -914,13 +952,31 @@ class LeaseVolumeBody(BaseModel):
     min_change_m: Optional[float] = None
 
 
-@app.post("/leases/{lease_id}/volume", summary="Cut/fill inside a lease and its audit ring from a stored DEM pair")
+@app.post("/leases/{lease_id}/volume", summary="Cut/fill inside a lease and its audit ring (synchronous; small DEMs)")
 def lease_volume_run(lease_id: str, body: LeaseVolumeBody):
     lease, ring = _lease_and_ring(lease_id)
     try:
         return lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
     except (lease_volume.VolumeError, TerrainInputError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/leases/{lease_id}/volume-jobs", status_code=202, summary="Queue lease.volume on the worker; poll /jobs/{id}")
+def lease_volume_job(lease_id: str, body: LeaseVolumeBody):
+    lease, _ = _lease_and_ring(lease_id)
+    names = {d["name"] for d in lease_volume.available_dems(lease)}
+    missing = [n for n in (body.before, body.after) if n not in names]
+    if missing:
+        raise HTTPException(422, f"Unknown elevation model for this lease: {missing[0]}")
+    params = {"lease_id": lease_id, **body.model_dump()}
+    job_id, job_token = asset_store.create_job("lease.volume", params)
+    asset_store.finish_job(job_id, "queued", 5, {"message": "Waiting for the terrain worker."})
+    try:
+        publish_envelope(JobEnvelope.create(job_id, "lease.volume"))
+    except Exception as exc:
+        asset_store.finish_job(job_id, "failed", 100, {}, "queue_unavailable", "Volume job could not be queued.")
+        raise HTTPException(503, "Worker queue is unavailable.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued", "volume_version": lease_volume.VOLUME_VERSION}
 
 
 class TerrainFactBody(LeaseVolumeBody):
@@ -936,6 +992,13 @@ def case_terrain_fact(case_id: str, body: TerrainFactBody):
     except (lease_volume.VolumeError, TerrainInputError) as exc:
         raise HTTPException(422, str(exc)) from exc
     return _flow(case_flow.add_terrain_fact, case_id, body.officer, volume)
+
+
+@app.get("/cases/{case_id}/facts/{fact_id}/evidence", summary="Download the evidence file behind a case fact")
+def case_fact_evidence(case_id: str, fact_id: str):
+    payload, sha = _flow(case_flow.fact_evidence, case_id, fact_id)
+    return Response(payload, media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="{case_id}_{fact_id}_evidence.json"', "X-Evidence-SHA256": sha})
 
 
 @app.get("/detections", summary="Machine / boat detections as GeoJSON points")

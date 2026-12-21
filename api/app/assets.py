@@ -342,3 +342,38 @@ def cleanup_expired_assets(limit: int = 200) -> dict:
         except Exception:
             failed += 1
     return {"checked": len(expired) + len(expired_results), "deleted": deleted, "failed": failed}
+
+
+def store_lease_dem(stream: BinaryIO, filename: str | None, lease_id: str, aoi_id: str | None,
+                    survey_date: str, uploaded_by: str, raster: dict, vertical_datum: str | None = None) -> dict:
+    """Keep a survey DEM for one lease. No retention expiry: it can back a case fact."""
+    stored = put_asset(stream, filename, "image/tiff", ASSET_MAX_BYTES)
+    metadata = {"lease_id": lease_id, "source": "survey", "uploaded_by": uploaded_by, **raster}
+    try:
+        with cursor() as cur:
+            cur.execute(
+                """INSERT INTO assets (asset_id, object_key, original_filename, media_type, asset_type,
+                     size_bytes, sha256, status, aoi_id, acquisition_date, crs, vertical_datum, metadata,
+                     access_token_hash)
+                   VALUES (%s,%s,%s,%s,'dem',%s,%s,'validated',%s,%s,%s,%s,%s,%s)""",
+                (stored["asset_id"], stored["object_key"], stored["filename"], stored["media_type"],
+                 stored["size_bytes"], stored["sha256"], aoi_id, survey_date, raster.get("crs"), vertical_datum,
+                 Jsonb(metadata), _token_hash(secrets.token_urlsafe(32))),
+            )
+    except Exception:
+        try:
+            remove_object(stored["object_key"])
+        except Exception:
+            pass
+        raise
+    return {"asset_id": str(stored["asset_id"]), "filename": stored["filename"],
+            "size_bytes": stored["size_bytes"], "sha256": stored["sha256"]}
+
+
+def delete_lease_dem(lease_id: str, asset_id: UUID) -> bool:
+    record = one("""SELECT * FROM assets WHERE asset_id=%s AND deleted_at IS NULL
+                    AND metadata->>'lease_id'=%s AND metadata->>'source'='survey'""", (asset_id, lease_id))
+    if not record:
+        return False
+    soft_delete_asset(record)
+    return True

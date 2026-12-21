@@ -45,6 +45,8 @@ class LeaseVolumeTests(unittest.TestCase):
         (folder / "notes.tif").write_bytes(b"ignored: name does not match")
         p = patch.object(lease_volume, "DEM_DIR", Path(tmp.name))
         p.start(); self.addCleanup(p.stop)
+        q = patch.object(lease_volume, "survey_dems", return_value=[])
+        q.start(); self.addCleanup(q.stop)
         self.lease = {"type": "Feature", "geometry": _box_ll(45, 45, 65, 65),
                       "properties": {"lease_id": "T-1", "aoi_id": AOI, "audit_buffer_m": 500, "simulated": True}}
         outer = _box_ll(28, 28, 82, 82)["coordinates"][0]
@@ -73,6 +75,19 @@ class LeaseVolumeTests(unittest.TestCase):
         self.assertEqual(r["years_between"], 15)
         self.assertIn("terrain", r)
         self.assertAlmostEqual(r["terrain"]["metrics"]["vertical_offset_removed_m"], r["bias_m"], places=2)
+        zones = {p["zone"] for p in r["patches"]}
+        self.assertEqual(zones, {"lease", "ring"})
+        self.assertEqual(r["patches"][0]["zone"], "lease")                # the 10 m pit is the largest
+        self.assertTrue(all(p["volume_m3"] > 0 for p in r["patches"]))
+
+    def test_survey_dem_must_overlap_lease(self):
+        data = (Path(lease_volume.DEM_DIR) / AOI / f"{AOI}_COPDEM30_DSM_2011-2015.tif").read_bytes()
+        self.assertEqual(lease_volume.check_survey_dem(self.lease, data)["crs"], "EPSG:32644")
+        far = dict(self.lease, geometry={"type": "Polygon", "coordinates": [[[70, 10], [70.1, 10], [70.1, 10.1], [70, 10]]]})
+        with self.assertRaises(lease_volume.VolumeError):
+            lease_volume.check_survey_dem(far, data)
+        with self.assertRaises(Exception):
+            lease_volume.check_survey_dem(self.lease, b"not a tiff")
 
     def test_rejects_bad_pairs(self):
         old, new = f"{AOI}_NASADEM_SRTM_DSM_2000.tif", f"{AOI}_COPDEM30_DSM_2011-2015.tif"

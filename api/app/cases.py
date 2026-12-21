@@ -285,6 +285,19 @@ def add_terrain_fact(case_id: str, officer: str, volume: dict[str, Any]) -> dict
     return get_case(case_id)
 
 
+def fact_evidence(case_id: str, fact_id: str) -> tuple[bytes, str]:
+    """The stored evidence file behind a fact (e.g. a terrain volume summary) and its recorded SHA-256."""
+    f = one("SELECT data FROM case_facts WHERE case_id=%s AND fact_id=%s", (case_id, fact_id))
+    if not f or not (f["data"] or {}).get("evidence_key"):
+        raise NotFound(f"no evidence file for {case_id} {fact_id}")
+    body = get_object(f["data"]["evidence_key"])
+    try:
+        return body.read(), f["data"]["evidence_sha256"]
+    finally:
+        body.close()
+        body.release_conn()
+
+
 def draft_documents(case_id: str, officer: str, kind: str = "show_cause_notice") -> list[dict]:
     """English and Marathi drafts from approved facts only; earlier drafts of the same kind are superseded."""
     officer = _need_officer(officer)

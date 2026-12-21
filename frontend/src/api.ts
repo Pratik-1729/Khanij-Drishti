@@ -2,14 +2,14 @@
 import type { TerrainAnalysis } from './components/terrainTypes';
 import type { Feature, FeatureCollection, Point, Polygon, MultiPolygon } from 'geojson';
 
-const BASE = import.meta.env.VITE_API_BASE ?? '/api';
+export const BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
 async function send<T>(method: string, path: string, body: unknown): Promise<T> {
   const res = await fetch(`${BASE}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     try { const j = await res.json(); if (j?.detail) detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* not JSON */ }
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), { status: res.status });
   }
   return res.json() as Promise<T>;
 }
@@ -99,14 +99,17 @@ export interface LeaseDetail {
   lease: Feature<Polygon | MultiPolygon, LeaseProps>;
   audit_buffer: Feature<Polygon | MultiPolygon, { lease_id: string }>;
 }
-export interface StoredDem { name: string; product: string; label: string; period: string; end_year: number; sigma_m: number }
+export interface StoredDem { name: string; source: 'stored' | 'survey'; product: string; label: string; period: string; end_year: number; sort_key: string;
+  sigma_m: number; asset_id?: string; filename?: string; sha256?: string; uploaded_by?: string }
+export interface CutPatch { id: string; zone: 'lease' | 'ring'; volume_m3: number; area_m2: number; max_depth_m: number; center: { longitude: number; latitude: number } }
 export interface VolumeZone { cells: number; cut_m3: number; cut_unc_m3: number; fill_m3: number; fill_unc_m3: number;
   cut_area_m2: number; fill_area_m2: number; max_cut_m: number }
 export interface LeaseVolume {
   volume_version: string; lease_id: string; aoi_id: string; ring_m: number; before: StoredDem; after: StoredDem; years_between: number;
+  days_between?: number;
   pixel_area_m2: number; crs: string; bias_m: number; sigma_m: number; sigma_source: string; stable_cells: number; min_change_m: number;
   zones: { lease: VolumeZone; ring: VolumeZone }; formulas: Record<string, string>; vintage_note: string; sources: string[];
-  simulated_lease: boolean; terrain: TerrainAnalysis;
+  simulated_lease: boolean; terrain: TerrainAnalysis; patches: CutPatch[];
 }
 export interface CaseSummary { case_id: string; lease_id: string; status: string }
 
@@ -149,6 +152,21 @@ export const leaseApi = {
   dems: (id: string) => get<{ lease_id: string; aoi_id: string; dems: StoredDem[]; vintage_note: string }>(`/leases/${encodeURIComponent(id)}/dems`),
   volume: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
     send<LeaseVolume>('POST', `/leases/${encodeURIComponent(id)}/volume`, body),
+  volumeJob: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
+    send<{ job_id: string; job_access_token: string }>('POST', `/leases/${encodeURIComponent(id)}/volume-jobs`, body),
+  uploadSurveyDem: async (id: string, file: File, surveyDate: string, officer: string) => {
+    const form = new FormData();
+    form.append('dem', file); form.append('survey_date', surveyDate); form.append('officer', officer);
+    const res = await fetch(`${BASE}/leases/${encodeURIComponent(id)}/survey-dems`, { method: 'POST', body: form });
+    if (!res.ok) {
+      let detail = `${res.status} ${res.statusText}`;
+      try { const j = await res.json(); if (j?.detail) detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* not JSON */ }
+      throw new Error(detail);
+    }
+    return res.json() as Promise<{ name: string; asset_id: string; sha256: string }>;
+  },
+  deleteSurveyDem: (id: string, assetId: string) =>
+    send<{ deleted: string }>('DELETE', `/leases/${encodeURIComponent(id)}/survey-dems/${assetId}`, undefined),
 };
 
 export interface HaltRec {
@@ -196,6 +214,7 @@ export const caseApi = {
   docText: (url: string) => getText(url),
   approveDoc: (id: string, docId: string, officer: string) =>
     send<unknown>('POST', `/cases/${encodeURIComponent(id)}/documents/${docId}/approve`, { officer }),
+  evidenceUrl: (id: string, factId: string) => `${BASE}/cases/${encodeURIComponent(id)}/facts/${factId}/evidence`,
   attachTerrain: (id: string, body: { officer: string; before: string; after: string; min_change_m?: number | null }) =>
     send<CaseDetail>('POST', `/cases/${encodeURIComponent(id)}/facts/terrain`, body),
 };
