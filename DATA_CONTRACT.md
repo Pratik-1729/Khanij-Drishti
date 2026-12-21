@@ -342,3 +342,30 @@ vegetation outside, water body, CTO), two are officer-only (green belt, complian
 (`activity_heatmap`, `max_change_heatmap`, `monsoon_minus_dry_dB`), a plain-language `explanation`,
 `georeferenced` (false for the figures: show them in a side panel, not on the map), `preliminary: true`
 and a `caveat` the screen must show.
+
+## 14. Lease volume from stored DEMs (`lease.volume/1`, flows F2/F3 step "Measure volume")
+
+**`GET /leases/{id}/dems`** lists the elevation models in `data/04_dem/<aoi_id>/` for the lease's AOI,
+oldest first: `name`, `product` (`NASADEM_SRTM`, `ALOS_AW3D30`, `COPDEM30`), `label`, `period`, `end_year`,
+`sigma_m` (approximate published 1σ vertical accuracy, used only as a fallback). File names must follow
+`<aoi_id>_<PRODUCT>_<DSM|DEM|DTM>_<period>.tif`; other files are ignored.
+
+**`POST /leases/{id}/volume`** `{before, after, min_change_m?}` compares two of those files (before must be
+older) on a shared UTM grid and returns:
+
+- `bias_m`: median `before - after` over stable ground (valid cells outside lease and ring), removed from
+  every cell because products from different sensors disagree by metres where nothing changed.
+- `sigma_m`: robust spread (1.4826 × MAD) of the corrected difference over the same stable ground.
+- `min_change_m`: cells must change by more than this to count; defaults to 2σ.
+- `zones.lease` and `zones.ring` (the `ring_m` audit ring outside the lease): `cut_m3`, `fill_m3`, each with
+  `_unc_m3` = σ × pixel area × √(changed cells) (1σ, random error only; correlated DEM error is not
+  included), `cut_area_m2`, `fill_area_m2`, `max_cut_m`. Only changed cells with at least two changed
+  neighbours count, so isolated noise pixels do not add volume.
+- `terrain`: the same grid payload as `terrain.compare` results, for the 3D view.
+- `vintage_note`: the stored DEMs date from 2000 to 2015 and are surface models, so they show long-term
+  relief and pit depth, not recent change. The screen must show this.
+
+**`POST /cases/{case_id}/facts/terrain`** `{officer, before, after, min_change_m?}` recomputes the volume on
+the server (client numbers are never trusted), stores the summary as `cases/<case_id>/terrain_<fact_id>.json`
+with its SHA-256, and adds a `terrain_volume` fact with status `proposed` in English and Marathi. A notice
+uses it only after an officer approves it. Fails with 409 if the case is closed or for another lease.

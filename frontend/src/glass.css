@@ -90,6 +90,7 @@
 .app-shell .terrain-results-dock,
 .app-shell .twin-tools,
 .app-shell .twin-scene-chip,
+.app-shell .alert-pop,
 .app-shell .swipe-zoom {
   border-color:var(--glass-edge);
   background:var(--glass-fill);

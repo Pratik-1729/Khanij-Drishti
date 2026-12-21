@@ -24,6 +24,8 @@ from .aois import AOIS
 from .audit import lease_audit
 from .reconcile import LeaseNotFound, verify_lease
 from . import cases as case_flow
+from . import lease_volume
+from .terrain import TerrainInputError
 from fastapi.responses import PlainTextResponse
 from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
 from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
@@ -891,6 +893,49 @@ def lease_detail(lease_id: str):
                   FROM leases WHERE lease_id = %s""", (lease_id,))
     return {"lease": fc["features"][0], "audit_buffer": {"type": "Feature", "geometry": ring["geometry"],
                                                        "properties": {"lease_id": lease_id, "simulated": True}}}
+
+
+def _lease_and_ring(lease_id: str) -> tuple[dict, dict]:
+    detail = lease_detail(lease_id)
+    return detail["lease"], detail["audit_buffer"]["geometry"]
+
+
+@app.get("/leases/{lease_id}/dems", summary="Stored DEMs that cover a lease's area, oldest first")
+def lease_dems(lease_id: str):
+    lease, _ = _lease_and_ring(lease_id)
+    aoi = lease["properties"].get("aoi_id")
+    return {"lease_id": lease_id, "aoi_id": aoi, "dems": lease_volume.stored_dems(aoi),
+            "vintage_note": lease_volume.VINTAGE_NOTE}
+
+
+class LeaseVolumeBody(BaseModel):
+    before: str
+    after: str
+    min_change_m: Optional[float] = None
+
+
+@app.post("/leases/{lease_id}/volume", summary="Cut/fill inside a lease and its audit ring from a stored DEM pair")
+def lease_volume_run(lease_id: str, body: LeaseVolumeBody):
+    lease, ring = _lease_and_ring(lease_id)
+    try:
+        return lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
+    except (lease_volume.VolumeError, TerrainInputError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class TerrainFactBody(LeaseVolumeBody):
+    officer: str
+
+
+@app.post("/cases/{case_id}/facts/terrain", summary="Recompute a lease volume and add it to a case as a proposed fact")
+def case_terrain_fact(case_id: str, body: TerrainFactBody):
+    case = _flow(case_flow.get_case, case_id)
+    lease, ring = _lease_and_ring(case["lease_id"])
+    try:
+        volume = lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
+    except (lease_volume.VolumeError, TerrainInputError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return _flow(case_flow.add_terrain_fact, case_id, body.officer, volume)
 
 
 @app.get("/detections", summary="Machine / boat detections as GeoJSON points")

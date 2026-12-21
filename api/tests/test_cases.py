@@ -139,6 +139,32 @@ class CaseFlowPostgisTests(unittest.TestCase):
         p1.start(); p2.start()
         self.addCleanup(p1.stop); self.addCleanup(p2.stop)
 
+    def test_terrain_volume_fact_is_proposed_with_hashed_evidence(self):
+        import hashlib
+        cases = self.cases
+        case = cases.create_case("MH-CHD-ML-101", "DMO Chandrapur")
+        zone = {"cells": 10, "cut_m3": 204050.0, "cut_unc_m3": 12184.0, "fill_m3": 0.0, "fill_unc_m3": 0.0,
+                "cut_area_m2": 35815.0, "fill_area_m2": 0.0, "max_cut_m": 9.0}
+        volume = {"volume_version": "lease.volume/1", "lease_id": "MH-CHD-ML-101", "aoi_id": "MH_Chandrapur_coal",
+                  "ring_m": 500, "min_change_m": 4.3, "bias_m": -0.3, "sigma_m": 2.1,
+                  "before": {"name": "a.tif", "label": "NASADEM (SRTM)", "period": "2000"},
+                  "after": {"name": "b.tif", "label": "Copernicus DEM GLO-30", "period": "2011-2015"},
+                  "zones": {"lease": zone, "ring": dict(zone, cut_m3=509488.0)}, "vintage_note": "old",
+                  "sources": ["dem:x/a.tif", "dem:x/b.tif"], "terrain": {"grid": "large, not stored"}}
+        with self.assertRaises(cases.WorkflowError):
+            cases.add_terrain_fact(case["case_id"], "DMO Chandrapur", dict(volume, lease_id="MH-CHD-ML-102"))
+        out = cases.add_terrain_fact(case["case_id"], "DMO Chandrapur", volume)
+        fact = next(f for f in out["facts"] if f["kind"] == "terrain_volume")
+        self.assertEqual(fact["status"], "proposed")
+        self.assertEqual(fact["fact_id"], f"F{len(case['facts']) + 1:02d}")
+        self.assertIn("204 thousand m³ ± 12 thousand m³", fact["statement_en"])
+        self.assertIn("हजार घनमीटर", fact["statement_mr"])
+        raw = self.store[fact["data"]["evidence_key"]]
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), fact["data"]["evidence_sha256"])
+        self.assertNotIn(b"large, not stored", raw)
+        actions = [e["action"] for e in cases.audit_trail(case["case_id"])]
+        self.assertIn("fact_added", actions)
+
     def test_full_flow(self):
         import hashlib
         import json

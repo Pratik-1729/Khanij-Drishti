@@ -5,7 +5,7 @@ import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
 
 const TerrainWorkbench = lazy(() => import('./components/TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
-const OperationsDashboard = lazy(() => import('./components/OperationsDashboard'));
+const AlertsMap = lazy(() => import('./components/AlertsMap'));
 const LeaseAudit = lazy(() => import('./components/LeaseAudit'));
 const ChangeReview = lazy(() => import('./components/ChangeReview'));
 const Reconciliation = lazy(() => import('./components/Reconciliation'));
@@ -53,28 +53,34 @@ export default function App() {
           <span className="jurisdiction-icon"><ShieldCheck size={16} /></span>
           <span><small>{t('jurisdiction')}</small><strong>{t('maharashtra')}</strong></span>
         </div>
-        <div className="sidebar-section-label">{t('workspace')}</div>
-        <nav className="side-nav" aria-label={t('workspace')}>
+        <div className="sidebar-section-label">{t('nav_group_monitor')}</div>
+        <nav className="side-nav" aria-label={t('nav_group_monitor')}>
           <button type="button" className={view === 'iccc' ? 'active' : ''} aria-label={t('nav_iccc')} title={t('nav_iccc')} aria-current={view === 'iccc' ? 'page' : undefined} onClick={() => setView('iccc')}>
             <MonitorDot size={18} /><span>{t('nav_iccc')}</span>
           </button>
-          <button type="button" className={view === 'operations' ? 'active' : ''} aria-label={t('district_overview')} title={t('district_overview')} aria-current={view === 'operations' ? 'page' : undefined} onClick={() => setView('operations')}>
-            <LayoutDashboard size={18} /><span>{t('district_overview')}</span>
+          <button type="button" className={view === 'operations' ? 'active' : ''} aria-label={t('nav_alerts_map')} title={t('nav_alerts_map')} aria-current={view === 'operations' ? 'page' : undefined} onClick={() => setView('operations')}>
+            <LayoutDashboard size={18} /><span>{t('nav_alerts_map')}</span>
           </button>
-          <button type="button" className={view === 'terrain' ? 'active' : ''} aria-label={t('terrain_evidence')} title={t('terrain_evidence')} aria-current={view === 'terrain' ? 'page' : undefined} onClick={() => setView('terrain')}>
-            <Mountain size={18} /><span>{t('terrain_evidence')}</span>
-          </button>
+        </nav>
+        <div className="sidebar-section-label">{t('nav_group_investigate')}</div>
+        <nav className="side-nav" aria-label={t('nav_group_investigate')}>
           <button type="button" className={view === 'audit' ? 'active' : ''} aria-label={t('nav_lease_audit')} title={t('nav_lease_audit')} aria-current={view === 'audit' ? 'page' : undefined} onClick={() => setView('audit')}>
             <ListOrdered size={18} /><span>{t('nav_lease_audit')}</span>
           </button>
           <button type="button" className={view === 'change' ? 'active' : ''} aria-label={t('nav_change_review')} title={t('nav_change_review')} aria-current={view === 'change' ? 'page' : undefined} onClick={() => setView('change')}>
             <GitCompareArrows size={18} /><span>{t('nav_change_review')}</span>
           </button>
-          <button type="button" className={view === 'recon' ? 'active' : ''} aria-label={t('nav_reconciliation')} title={t('nav_reconciliation')} aria-current={view === 'recon' ? 'page' : undefined} onClick={() => setView('recon')}>
-            <Scale size={18} /><span>{t('nav_reconciliation')}</span>
+          <button type="button" className={view === 'terrain' ? 'active' : ''} aria-label={t('nav_measure_volume')} title={t('nav_measure_volume')} aria-current={view === 'terrain' ? 'page' : undefined} onClick={() => setView('terrain')}>
+            <Mountain size={18} /><span>{t('nav_measure_volume')}</span>
           </button>
           <button type="button" className={view === 'twin' ? 'active' : ''} aria-label={t('nav_twin')} title={t('nav_twin')} aria-current={view === 'twin' ? 'page' : undefined} onClick={() => setView('twin')}>
             <Box size={18} /><span>{t('nav_twin')}</span>
+          </button>
+        </nav>
+        <div className="sidebar-section-label">{t('nav_group_act')}</div>
+        <nav className="side-nav" aria-label={t('nav_group_act')}>
+          <button type="button" className={view === 'recon' ? 'active' : ''} aria-label={t('nav_reconciliation')} title={t('nav_reconciliation')} aria-current={view === 'recon' ? 'page' : undefined} onClick={() => setView('recon')}>
+            <Scale size={18} /><span>{t('nav_reconciliation')}</span>
           </button>
           <button type="button" className={view === 'halts' ? 'active' : ''} aria-label={t('nav_halts')} title={t('nav_halts')} aria-current={view === 'halts' ? 'page' : undefined} onClick={() => setView('halts')}>
             <Gavel size={18} /><span>{t('nav_halts')}</span>
@@ -92,11 +98,11 @@ export default function App() {
         <TopBar role={role} onRole={setRole} view={view} theme={theme}
           onTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
           search={search} onSearch={setSearch} district={district} onDistrict={setDistrict} />
-        <div className={`app-content ${view === 'terrain' ? 'terrain-content' : view === 'operations' ? 'operations-content' : 'screen-content'}`} id="main-content" tabIndex={-1}>
+        <div className={`app-content ${view === 'terrain' ? 'terrain-content' : 'screen-content'}`} id="main-content" tabIndex={-1}>
           <WorkflowStepper view={view} />
           <Suspense fallback={<div className="terrain-loading">{t('loading_workspace')}</div>}>
-            {view === 'terrain' && <TerrainWorkbench theme={theme} />}
-            {view === 'operations' && <OperationsDashboard search={search} theme={theme} />}
+            {view === 'terrain' && <TerrainWorkbench theme={theme} leaseId={leaseId} officer={OFFICER} onLease={setLeaseId} onOpen={setView} />}
+            {view === 'operations' && <AlertsMap district={district} theme={theme} officer={OFFICER} onLease={setLeaseId} onOpen={setView} />}
             {view === 'audit' && <LeaseAudit district={district} officer={OFFICER} selected={leaseId} onSelect={setLeaseId}
               onReviewChange={(id) => { setLeaseId(id); setView('change'); }} />}
             {view === 'iccc' && <CommandCentre district={district} onLease={setLeaseId}

@@ -1,7 +1,7 @@
 import { useI18n } from '../i18n';
 import type { AppView } from './TopBar';
 
-const steps = ['workflow_select', 'workflow_change', 'workflow_terrain', 'workflow_permit', 'workflow_case'] as const;
+const steps = ['workflow_monitor', 'workflow_change', 'workflow_volume', 'workflow_reconcile', 'workflow_case'] as const;
 
 export function WorkflowStepper({ view }: { view: AppView }) {
   const { t } = useI18n();

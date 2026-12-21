@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, Download, FileUp, Layers3, LoaderCircle, Mountain, RotateCcw, Trash2, X } from 'lucide-react';
-import { CesiumTerrainView } from './CesiumTerrainView';
+import { CesiumTerrainView, type TerrainOutline } from './CesiumTerrainView';
+import { LeaseVolumePanel } from './LeaseVolumePanel';
+import type { LeaseVolume } from '../api';
+import { useI18n } from '../i18n';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Dialog';
 import { Slider } from './ui/Slider';
@@ -164,8 +167,16 @@ async function clearTerrainSnapshot(): Promise<void> {
   });
 }
 
-export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
-  const [analysis, setAnalysis] = useState<TerrainAnalysis | null>(DEMO_ENABLED ? DEMO : null);
+export function TerrainWorkbench({ theme, leaseId, officer, onLease, onOpen }: {
+  theme: 'light' | 'dark'; leaseId: string | null; officer: string;
+  onLease: (id: string) => void; onOpen: (view: 'cases') => void;
+}) {
+  const { t } = useI18n();
+  // Opened for a lease (flow F2/F3), the stored-DEM volume replaces the illustrative demo terrain.
+  const leaseMode = useRef(!!leaseId);
+  const [leaseVolume, setLeaseVolume] = useState<LeaseVolume | null>(null);
+  const [outlines, setOutlines] = useState<TerrainOutline[]>([]);
+  const [analysis, setAnalysis] = useState<TerrainAnalysis | null>(DEMO_ENABLED && !leaseId ? DEMO : null);
   const [mode, setMode] = useState<SurfaceMode>('change');
   const [exaggeration, setExaggeration] = useState(1.4);
   const [baseLayer, setBaseLayer] = useState<'satellite' | 'theme'>('satellite');
@@ -197,7 +208,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     ? 'Showing illustrative DEM change. Upload an aligned DEM pair to analyze your own survey.'
     : 'Demo terrain is disabled. Choose a GeoTIFF to build a terrain mesh.');
   const [messageKind, setMessageKind] = useState<'info' | 'error'>('info');
-  const [isDemo, setIsDemo] = useState(DEMO_ENABLED);
+  const [isDemo, setIsDemo] = useState(DEMO_ENABLED && !leaseId);
   const requestVersion = useRef(0);
   const requestController = useRef<AbortController | null>(null);
 
@@ -223,7 +234,7 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
   useEffect(() => {
     let active = true;
     readTerrainSnapshot().then(async (saved) => {
-      if (!active || !saved) return;
+      if (!active || !saved || leaseMode.current) return;
       setAnalysis({ ...saved.analysis, source_assets: saved.sources });
       setInputsDirty(false);
       setMode(saved.mode);
@@ -686,12 +697,26 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
     }
   };
 
+  const onLeaseVolume = (v: LeaseVolume | null) => {
+    setLeaseVolume(v);
+    if (!v) return;
+    leaseMode.current = true;
+    requestController.current?.abort();
+    setAnalysis(v.terrain);
+    setIsDemo(false);
+    setAnalysisMode('pair');
+    setInputsDirty(false);
+    setMode('change');
+    setMessage(`Volume for ${v.lease_id} from stored ${v.before.label} and ${v.after.label} elevation models.`);
+    setMessageKind('info');
+  };
+
   return (
     <main className="terrain-studio" id="terrain-main" aria-label="Terrain evidence workspace">
       <div className="terrain-workspace">
         <section className="viewer-card terrain-viewer-card" aria-label="3D terrain comparison">
           <div className="scene-wrap map-scene-wrap">
-            <CesiumTerrainView analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
+            <CesiumTerrainView outlines={outlines} analysis={analysis} mode={mode} exaggeration={exaggeration} opacity={opacity}
               baseLayer={baseLayer} theme={theme} showDem={showDem} isDemo={isDemo} hasPair={analysisMode === 'pair'}
               focusCoordinate={regionFocus} candidateRegions={candidateRegions} filteredRegions={filteredRegions}
               matchingRegionCount={matchingRegions.length} minRegionAreaHa={minRegionAreaHa} minRegionExcessDepth={minRegionExcessDepth}
@@ -715,13 +740,32 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
           <header className="terrain-analysis-panel-header">
             <div className="terrain-panel-title-icon"><Mountain size={18} /></div>
             <div className="terrain-panel-title-copy">
-              <span className="terrain-panel-eyebrow">DEM WORKSPACE</span>
-              <h2>Terrain Analysis</h2>
-              <p>{analysis ? `${analysis.grid.width} × ${analysis.grid.height} · ${analysis.crs}` : 'Set up a DEM task and inspect the result.'}</p>
+              <span className="terrain-panel-eyebrow">{t('workflow_volume')}</span>
+              <h2>{leaseId ?? t('nav_measure_volume')}</h2>
+              <p>{analysis ? `${analysis.grid.width} × ${analysis.grid.height} · ${analysis.crs}` : t('mv_subtitle')}</p>
             </div>
-            <span className={`terrain-panel-status ${analysis ? 'ready' : 'empty'}`}>{analysis ? isDemo ? 'DEMO' : 'READY' : 'EMPTY'}</span>
+            <span className={`terrain-panel-status ${analysis ? 'ready' : 'empty'}`}>{analysis ? isDemo ? 'DEMO' : leaseVolume ? 'LEASE' : 'READY' : 'EMPTY'}</span>
           </header>
 
+          <LeaseVolumePanel leaseId={leaseId} officer={officer} theme={theme} onLease={onLease}
+            onResult={onLeaseVolume} onOutlines={setOutlines} onOpen={onOpen} />
+
+          <section className="terrain-panel-section terrain-panel-adjustments">
+            <div className="terrain-panel-section-title"><span>{leaseVolume ? '03' : '02'}</span><b>Display adjustments</b></div>
+            <label className="terrain-panel-slider"><span>Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b></span>
+              <Slider aria-label="Vertical exaggeration" min={0.5} max={3} step={0.1} value={[exaggeration]} disabled={!analysis}
+                onValueChange={(value) => setExaggeration(value[0])} />
+            </label>
+            <p className="terrain-panel-hint">The DEM mesh and underlying globe terrain use the same exaggeration. Basemap imagery stays a separate draped layer.</p>
+            <div className="terrain-panel-switch-row"><span><b>Elevation mesh</b><small>Show or hide the processed surface</small></span>
+              <Switch checked={showDem} onCheckedChange={setShowDem} disabled={!analysis} aria-label="Elevation mesh overlay" />
+            </div>
+            {analysis && showDem && <label className="terrain-panel-slider"><span>Mesh opacity <b>{Math.round(opacity * 100)}%</b></span>
+              <Slider aria-label="Mesh opacity" min={0.25} max={1} step={0.05} value={[opacity]} onValueChange={(value) => setOpacity(value[0])} />
+            </label>}
+          </section>
+          <details className="terrain-advanced" open={!leaseId || undefined}>
+            <summary>{t('mv_advanced')}</summary>
           {isDemo && <div className="terrain-demo-upload-callout">
             <div><b>Demo preview only</b><span>No uploaded GeoTIFF is loaded. Choose a workflow to add your own survey data.</span></div>
             <div className="terrain-demo-upload-actions">
@@ -747,21 +791,6 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
               <Button variant={analysisMode === 'single' ? 'primary' : 'outline'} aria-pressed={analysisMode === 'single'} onClick={() => openTaskDialog('single')}>Single DEM mesh</Button>
             </div>
             <p className="terrain-panel-hint">Compare two survey dates, or build a preview from one elevation file. Surface styles and candidate regions open from their map-toolbar buttons.</p>
-          </section>
-
-          <section className="terrain-panel-section terrain-panel-adjustments">
-            <div className="terrain-panel-section-title"><span>02</span><b>Display adjustments</b></div>
-            <label className="terrain-panel-slider"><span>Vertical exaggeration <b>{exaggeration.toFixed(1)}×</b></span>
-              <Slider aria-label="Vertical exaggeration" min={0.5} max={3} step={0.1} value={[exaggeration]} disabled={!analysis}
-                onValueChange={(value) => setExaggeration(value[0])} />
-            </label>
-            <p className="terrain-panel-hint">The DEM mesh and underlying globe terrain use the same exaggeration. Basemap imagery stays a separate draped layer.</p>
-            <div className="terrain-panel-switch-row"><span><b>Elevation mesh</b><small>Show or hide the processed surface</small></span>
-              <Switch checked={showDem} onCheckedChange={setShowDem} disabled={!analysis} aria-label="Elevation mesh overlay" />
-            </div>
-            {analysis && showDem && <label className="terrain-panel-slider"><span>Mesh opacity <b>{Math.round(opacity * 100)}%</b></span>
-              <Slider aria-label="Mesh opacity" min={0.25} max={1} step={0.05} value={[opacity]} onValueChange={(value) => setOpacity(value[0])} />
-            </label>}
           </section>
 
           <section className="terrain-panel-section">
@@ -827,11 +856,12 @@ export function TerrainWorkbench({ theme }: { theme: 'light' | 'dark' }) {
             {workerJob?.status === 'failed' && <Button variant="outline" disabled={workerBusy}
               onClick={() => void retryFailedWorkerJob()}>Retry failed job</Button>}
           </section>
+          </details>
         </aside>
       </div>
 
       <section className="terrain-results-dock" aria-label="Terrain analysis summary">
-        {analysis ? <div className="terrain-quality-strip"><span className="quality-strip-dot" />{inputsDirty && <b className="terrain-stale-tag">PREVIOUS PREVIEW</b>}{isDemo ? 'Illustrative synthetic terrain only.' : 'Preliminary estimate — verify vertical units, datum, and survey co-registration.'} {analysis.grid.width} × {analysis.grid.height} · {analysis.crs}</div>
+        {analysis ? <div className="terrain-quality-strip"><span className="quality-strip-dot" />{inputsDirty && <b className="terrain-stale-tag">PREVIOUS PREVIEW</b>}{isDemo ? 'Illustrative synthetic terrain only.' : leaseVolume ? t('mv_dock_note') : 'Preliminary estimate — verify vertical units, datum, and survey co-registration.'} {analysis.grid.width} × {analysis.grid.height} · {analysis.crs}</div>
           : <div className="terrain-empty-summary">Analysis summary appears after a valid DEM is processed.</div>}
         <div className={`terrain-message ${messageKind}`} role="status">{busy && <span className="spinner" />}{message}</div>
       </section>

@@ -243,6 +243,48 @@ def review_facts(case_id: str, officer: str, approve: list[str], reject: list[st
     return get_case(case_id)
 
 
+def add_terrain_fact(case_id: str, officer: str, volume: dict[str, Any]) -> dict:
+    """Add a proposed terrain-volume fact. The officer still has to approve it before a notice uses it."""
+    officer = _need_officer(officer)
+    case = get_case(case_id)
+    if case["status"] == "closed":
+        raise WorkflowError("Case is closed.")
+    if case["lease_id"] != volume["lease_id"]:
+        raise WorkflowError("This volume is for a different lease than the case.")
+    summary = {k: v for k, v in volume.items() if k != "terrain"}
+    payload = json.dumps(summary, sort_keys=True, separators=(",", ":"), default=_json_default).encode("utf-8")
+    numbers = [int(f["fact_id"][1:]) for f in case["facts"] if f["fact_id"][1:].isdigit()]
+    fact_id = f"F{max(numbers, default=0) + 1:02d}"
+    key = f"cases/{case_id}/terrain_{fact_id}.json"
+    sha = put_derived_object(key, payload, "application/json")
+    z = volume["zones"]
+    b, a = volume["before"], volume["after"]
+
+    def tm3(v: float) -> str:
+        return f"{v / 1000:,.0f} thousand m³"
+
+    en = (f"Comparing the {b['label']} ({b['period']}) and {a['label']} ({a['period']}) elevation models shows "
+          f"{tm3(z['lease']['cut_m3'])} ± {tm3(z['lease']['cut_unc_m3'])} of material removed inside the lease and "
+          f"{tm3(z['ring']['cut_m3'])} ± {tm3(z['ring']['cut_unc_m3'])} in the {volume['ring_m']} m "
+          f"ring outside it (changes above {volume['min_change_m']} m).")
+    mr = (f"{b['label']} ({b['period']}) व {a['label']} ({a['period']}) उंची नमुन्यांच्या तुलनेत पट्ट्याच्या आत "
+          f"{z['lease']['cut_m3'] / 1000:,.0f} ± {z['lease']['cut_unc_m3'] / 1000:,.0f} हजार घनमीटर आणि हद्दीबाहेरील "
+          f"{volume['ring_m']} मीटर पट्ट्यात {z['ring']['cut_m3'] / 1000:,.0f} ± "
+          f"{z['ring']['cut_unc_m3'] / 1000:,.0f} हजार घनमीटर माल काढल्याचे दिसते ({volume['min_change_m']} मीटरपेक्षा अधिक बदल).")
+    data = {"lease_id": volume["lease_id"], "before": b["name"], "after": a["name"], "zones": z,
+            "bias_m": volume["bias_m"], "sigma_m": volume["sigma_m"], "min_change_m": volume["min_change_m"],
+            "evidence_key": key, "evidence_sha256": sha, "volume_version": volume["volume_version"],
+            "vintage_note": volume["vintage_note"]}
+    with cursor() as cur:
+        cur.execute("""INSERT INTO case_facts (case_id, fact_id, kind, statement_en, statement_mr, data, sources)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                    (case_id, fact_id, "terrain_volume", en, mr, Jsonb(json.loads(json.dumps(data, default=_json_default))),
+                     volume["sources"]))
+        _audit(cur, officer, "case", case_id, "fact_added",
+               {"fact_id": fact_id, "kind": "terrain_volume", "evidence_sha256": sha})
+    return get_case(case_id)
+
+
 def draft_documents(case_id: str, officer: str, kind: str = "show_cause_notice") -> list[dict]:
     """English and Marathi drafts from approved facts only; earlier drafts of the same kind are superseded."""
     officer = _need_officer(officer)

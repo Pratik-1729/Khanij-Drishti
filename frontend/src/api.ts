@@ -1,4 +1,5 @@
 // Thin typed client for the KhanijDrishti API (see DATA_CONTRACT.md section 6).
+import type { TerrainAnalysis } from './components/terrainTypes';
 import type { Feature, FeatureCollection, Point, Polygon, MultiPolygon } from 'geojson';
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api';
@@ -98,6 +99,15 @@ export interface LeaseDetail {
   lease: Feature<Polygon | MultiPolygon, LeaseProps>;
   audit_buffer: Feature<Polygon | MultiPolygon, { lease_id: string }>;
 }
+export interface StoredDem { name: string; product: string; label: string; period: string; end_year: number; sigma_m: number }
+export interface VolumeZone { cells: number; cut_m3: number; cut_unc_m3: number; fill_m3: number; fill_unc_m3: number;
+  cut_area_m2: number; fill_area_m2: number; max_cut_m: number }
+export interface LeaseVolume {
+  volume_version: string; lease_id: string; aoi_id: string; ring_m: number; before: StoredDem; after: StoredDem; years_between: number;
+  pixel_area_m2: number; crs: string; bias_m: number; sigma_m: number; sigma_source: string; stable_cells: number; min_change_m: number;
+  zones: { lease: VolumeZone; ring: VolumeZone }; formulas: Record<string, string>; vintage_note: string; sources: string[];
+  simulated_lease: boolean; terrain: TerrainAnalysis;
+}
 export interface CaseSummary { case_id: string; lease_id: string; status: string }
 
 export interface ReconMonth {
@@ -136,6 +146,9 @@ export const leaseApi = {
     send<{ review_status: string }>('POST', `/change-runs/${jobId}/candidates/${encodeURIComponent(candidateId)}/review`, body),
   reconciliation: (id: string, start?: string, end?: string) => get<Reconciliation>(`/leases/${encodeURIComponent(id)}/reconciliation`, { start, end }),
   openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
+  dems: (id: string) => get<{ lease_id: string; aoi_id: string; dems: StoredDem[]; vintage_note: string }>(`/leases/${encodeURIComponent(id)}/dems`),
+  volume: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
+    send<LeaseVolume>('POST', `/leases/${encodeURIComponent(id)}/volume`, body),
 };
 
 export interface HaltRec {
@@ -183,6 +196,8 @@ export const caseApi = {
   docText: (url: string) => getText(url),
   approveDoc: (id: string, docId: string, officer: string) =>
     send<unknown>('POST', `/cases/${encodeURIComponent(id)}/documents/${docId}/approve`, { officer }),
+  attachTerrain: (id: string, body: { officer: string; before: string; after: string; min_change_m?: number | null }) =>
+    send<CaseDetail>('POST', `/cases/${encodeURIComponent(id)}/facts/terrain`, body),
 };
 
 export const reportUrl = (district?: string) =>

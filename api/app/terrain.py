@@ -496,18 +496,21 @@ def build_dem_surface(dem_bytes: bytes) -> dict[str, Any]:
             source_memory.close()
 
 
-def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: float = 0.1) -> dict[str, Any]:
+def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: float = 0.1,
+                     offset_m: float = 0.0) -> dict[str, Any]:
     """Reproject and align DEM pairs before calculating preliminary raster differences.
 
     Positive elevation difference (before - after) is potential removed material;
     negative difference is potential fill/deposition. Horizontal alignment does not
     establish survey co-registration or resolve vertical units/datum.
     """
-    if not 0 <= min_change_m <= 10:
-        raise TerrainInputError("Minimum detectable change must be between 0 and 10 metres.")
+    if not 0 <= min_change_m <= 20:
+        raise TerrainInputError("Minimum detectable change must be between 0 and 20 metres.")
     before_ds, after_ds, before, after, valid, memory_files, source_reports = _read_pair(before_bytes, after_bytes)
     try:
-        diff = before - after
+        # offset_m removes a known vertical offset between products (e.g. a median
+        # measured over stable ground); 0 for plain uploads.
+        diff = before - after - offset_m
         positive = np.where(valid, np.maximum(diff - min_change_m, 0), 0)
         negative = np.where(valid, np.maximum(-diff - min_change_m, 0), 0)
         transform = before_ds.transform
@@ -564,7 +567,8 @@ def analyze_dem_pair(before_bytes: bytes, after_bytes: bytes, min_change_m: floa
                         "max_elevation_m": round(max_after, 3),
                         "valid_cells": int(np.count_nonzero(valid)),
                         "pixel_area_m2": round(float(pixel_area), 6),
-                        "min_change_threshold_m": min_change_m},
+                        "min_change_threshold_m": min_change_m,
+                        "vertical_offset_removed_m": round(float(offset_m), 3)},
             "bounds": bounds_list,
             "crs": before_ds.crs.to_string(),
             "regions": regions,
