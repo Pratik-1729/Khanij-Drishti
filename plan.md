@@ -805,3 +805,7 @@ If time runs short, cut in this order: (1) M4 YOLO, (2) trained segmentation mod
 | Files served from the data folder | MinIO private storage with SHA-256 and capability access |
 | Fixed Day 1–4 timetable | Phases 0–10 with exit criteria |
 | 30 m DSM volume shown as measurement | Preliminary until vertical datum/units are verified |
+
+### 15.9 Per-person plan
+
+The per-person breakdown of Phases 5–10, with checklists for each role, is in [`docs/team-plan.md`](docs/team-plan.md). This plan stays the source of truth for scope; the team plan says who does what and in which order.

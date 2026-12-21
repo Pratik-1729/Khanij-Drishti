@@ -1,0 +1,138 @@
+# KhanijDrishti: per-person team plan (Phases 5–10)
+
+**Brand:** CS Tech AI · **Status:** Phases 0–4 complete; Block A (Phase 5) is next · **Last updated:** 21 December 2026
+
+This document breaks the phases in [`plan.md`](../plan.md) down by person. `plan.md` stays the single source of truth for scope, architecture, data workflows and acceptance tests; this file says **who does what, in which order**. If the two disagree, `plan.md` wins and this file is updated.
+
+Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:00 checkpoint review.
+
+## How the work flows between people
+
+- The AI Engineer produces data and model outputs (change polygons, synthetic weighbridge/MCDR, environmental flags).
+- The Senior Developer turns them into workers, APIs and stored evidence.
+- The Developer turns the APIs into screens using the UI standard in [`docs/ui-reference.html`](ui-reference.html) (plan section 5.3).
+- Until a real output lands, everyone builds against the synthetic fixture in `DATA_CONTRACT.md`, so nobody waits on another person.
+
+| Block | Phase(s) | Theme | Checkpoint |
+|---|---|---|---|
+| A | 5 | New UI shell + L1 lease boundary audit | CP2 (part) |
+| B | 6 | L2 dispatch reconciliation and royalty at risk | CP2 |
+| C | 7 | L6 ICCC, lease twin, quota engine, case and notice (demo core, never cut) | CP3 |
+| D | 8 + 9 minimum | L5 environment; Sentinel-1 layers | CP3 |
+| E | 10 (demo subset) | Rehearsals, backup video, submission and DGM pack | CP4–CP5 |
+
+---
+
+## Senior Developer (tech lead)
+
+**Owns:** FastAPI, PostGIS, MinIO, RabbitMQ workers, schemas, reconciliation, quota engine, risk score, mock connectors, case/evidence, notice service, merges, checkpoint sign-off, demo lead.
+
+### Block A — Phase 5
+- [ ] Extend `leases` for major minerals: mineral, lessee, validity, AOI; load synthetic Chandrapur, Gadchiroli and Nagpur leases (tagged Simulated).
+- [ ] `change.detect` worker contract and job status in RabbitMQ.
+- [ ] `lease.audit` endpoint: inside vs outside-buffer change per lease, ranked.
+- [ ] Store change masks and polygons in MinIO with SHA-256 lineage.
+- [ ] Review and merge Block A branches; sign off the checkpoint.
+
+### Block B — Phase 6
+- [ ] Lease schema: annual/monthly quota, bulk density, royalty rate (placeholder configuration, labelled).
+- [ ] Read-only mock connectors for CSM I3MS/I4MS (permits, e-TP, royalty) and ILMS behind a documented interface.
+- [ ] `permits.verify` worker: spatial overlap, validity dates, volume → tonnes, reconciliation gaps, royalty at risk; every output cites its source records.
+
+### Block C — Phase 7
+- [ ] Quota engine and explainable risk score (weighted, cited factors).
+- [ ] Halt-recommendation queue: officer approve/reject with audit trail. The system never halts on its own.
+- [ ] Case record, evidence manifest (hashes, calculations, model/tool versions).
+- [ ] Marathi/English notice or draft order generated only from approved facts.
+- [ ] Executive report PDF per district/month (flow F7).
+
+### Block D — Phases 8–9
+- [ ] Feed the environmental factor into the risk score.
+- [ ] Mock PARIVESH/SPCB connector (read-only, simulated).
+- [ ] API for the precomputed Sentinel-1 activity and log-ratio layers.
+
+### Block E — Phase 10 demo subset
+- [ ] One-command start, seed data, backup/restore of the demo database.
+- [ ] Lead two clean rehearsals of the hackathon and DGM scripts (plan 15.6).
+- [ ] Assemble the submission pack and DGM demo package.
+
+---
+
+## Developer
+
+**Owns:** React UI, Cesium viewers, ICCC dashboard, review/reconciliation/approval screens, report layout, English/Marathi, responsive layout.
+
+### Block A — Phase 5
+- [ ] Build the UI shell from `docs/ui-reference.html` **first**: light/dark tokens, labelled sidebar, top bar (search, district, मराठी, theme), right details panel.
+- [ ] Restyle the existing operations dashboard and Cesium terrain step into the shell.
+- [ ] Before/after swipe with change-mask overlay; candidate accept/reject/edit; "Open case" from a candidate.
+- [ ] Lease audit ranked list screen (flow F2).
+
+### Block B — Phase 6
+- [ ] Lease reconciliation table and chart: measured vs e-TP vs weighbridge vs MCDR vs quota (flow F4).
+- [ ] Royalty-at-risk card with uncertainty and a Simulated tag.
+- [ ] Drill-down from a gap to its underlying source records.
+
+### Block C — Phase 7
+- [ ] ICCC dashboard (F1): district KPIs, risk-coloured lease map, top-risk list, leases over quota.
+- [ ] Per-lease 3D twin (F5): lease boundary, pit/stockpile meshes over time, quota gauge, timeline.
+- [ ] Halt approval queue and case screens; notice preview in Marathi and English.
+- [ ] Executive report layout.
+
+### Block D — Phases 8–9
+- [ ] Environmental ring layer and per-lease hectares card (F6); EC-condition checklist UI.
+- [ ] Sentinel-1 layers shown as a distinct layer, labelled preliminary.
+
+### Block E — Phase 10 demo subset
+- [ ] Browser end-to-end run of the demo path; responsive check; WebGL context-loss recovery.
+- [ ] Record the backup demo video; screenshots for the pack.
+
+**UI rules to check on every screen:** amber/yellow means selected, not illegal; status never by colour alone; *needs review* looks different from *field verified*; every value shows its uncertainty; simulated records are tagged.
+
+---
+
+## AI Engineer
+
+**Owns:** change detection, lease-boundary audit logic, environmental change, models M1–M6, synthetic weighbridge/MCDR with planted cases, metrics sheet. Train on Colab/Kaggle only (no GPU on the team PC).
+
+### Block A — Phase 5
+- [ ] Download/prepare Gadchiroli (Surjagarh) and Nagpur Sentinel-2 AOIs with the existing scripts.
+- [ ] Cloud/shadow mask from SCL (valid classes 2, 4, 5, 6, 7, 11), common grid, baseline dBSI/dNDVI change mask (M2).
+- [ ] Positive fixture: Korba January 2024 vs December 2025.
+- [ ] Lease-boundary audit logic: change × lease polygon × buffer; publish polygons in the data-contract format.
+- [ ] Small labelled test set; report precision, recall and false positives only on it.
+
+### Block B — Phase 6
+- [ ] Generate synthetic weighbridge tickets and MCDR monthly returns consistent with the existing e-TP records.
+- [ ] Plant labelled under-declaration, transit-fraud and over-quota cases.
+- [ ] M6 e-TP anomaly flags: night trips, rapid repeats, over-permit.
+- [ ] Confirm the planted cases are caught; update the metrics sheet.
+
+### Block C — Phase 7
+- [ ] Risk-score factor weights, with a short note on how each factor is computed.
+- [ ] Pit/stockpile volume time series per demo lease (Phase 4 tools).
+- [ ] Prepare 2–3 demo leases end to end (Chandrapur, Gadchiroli, Nagpur); sanity-check every number in the demo story.
+
+### Block D — Phases 8–9
+- [ ] Lease buffer rings; NDVI/NDWI/BSI change and new-bare-ground flags from clear scenes.
+- [ ] ESA WorldCover and JRC surface-water context; hectares of vegetation/forest loss and water change per lease.
+- [ ] Only if time allows: Sentinel-1 GRD preprocessing profile and SAR change baseline. Otherwise keep the precomputed layers.
+
+### Block E — Phase 10 demo subset
+- [ ] Final metrics sheet and model cards with honest limits.
+- [ ] Present the satellite-change step in both demos.
+- [ ] Data source and licence notes for the pack.
+
+---
+
+## If time runs short
+
+Cut in this order (plan 15.5): M4 YOLO → trained segmentation models (keep baselines) → full SAR pipeline (show precomputed layers) → executive report PDF (show the dashboard) → EC-condition checklist (keep the L5 flag).
+
+Never cut the core: change → volume → reconciliation → case and halt recommendation → officer approval.
+
+## Daily rhythm
+
+- 09:00 stand-up: each person picks the next unchecked items in their block.
+- 19:00 checkpoint review: tick items here, the Senior Developer merges, and blockers go to the next morning.
+- One feature branch per task; `main` always runs.
