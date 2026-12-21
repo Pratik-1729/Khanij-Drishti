@@ -733,6 +733,23 @@ def case_document_approve(case_id: str, doc_id: UUID, body: OfficerAction):
     return _flow(case_flow.approve_document, case_id, doc_id, body.officer)
 
 
+@app.get("/reports/executive", summary="Executive report PDF for a district and period (flow F7, SIMULATED data)")
+def executive_report(district: Optional[str] = None, start: str = "2024-01", end: str = "2025-12",
+                     format: str = Query("pdf", pattern="^(pdf|json)$")):
+    from . import report
+    _check_months(start, end)
+    if format == "json":
+        return report.build_report_data(district, start, end)
+    try:
+        pdf, sha, _key = report.generate(district, start, end)
+    except ObjectStoreError as exc:
+        raise HTTPException(503, "Report could not be stored. Check MinIO and retry.") from exc
+    name = f"khanij-drishti-{(district or 'all').lower()}-{start}-{end}.pdf"
+    return StreamingResponse(BytesIO(pdf), media_type="application/pdf",
+                             headers={"Content-Disposition": f'inline; filename="{name}"',
+                                      "X-Report-SHA256": sha})
+
+
 @app.get("/audit/{entity_id}", summary="Audit trail for a case or halt recommendation")
 def audit_log(entity_id: str):
     return case_flow.audit_trail(entity_id)

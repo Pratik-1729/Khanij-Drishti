@@ -298,3 +298,11 @@ with `X-Document-SHA256` and `X-Document-Status` headers. `POST /cases/{id}/docu
 
 `GET /audit/{case_id or rec_id}` returns the audit trail. Errors: 404 unknown lease/case/document,
 409 workflow rule broken (missing officer or reason, already decided, nothing approved).
+
+**Executive report (flow F7, `exec-report/1`).** `GET /reports/executive?district=Chandrapur&start=2024-01&end=2025-12`
+returns an A4 PDF (omit `district` for all districts). It holds KPI tiles (leases, risk levels, over-quota
+tonnes, royalty at risk at placeholder rates, halt and case counts), leases ranked by risk with flags,
+the top two cited factors for each medium/high lease, the halt decisions and cases taken, and method
+notes and caveats. Each PDF is stored privately in MinIO under `reports/`, its SHA-256 is returned in
+`X-Report-SHA256` and written to `audit_log` (entity `report`). `&format=json` returns the same figures
+for the screen. English only for now: Marathi stays in the notice drafts.

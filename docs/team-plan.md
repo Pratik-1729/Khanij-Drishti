@@ -44,7 +44,7 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [x] Halt-recommendation queue: officer approve/reject with audit trail. The system never halts on its own.
 - [x] Case record, evidence manifest (hashes, calculations, model/tool versions).
 - [x] Marathi/English notice or draft order generated only from approved facts.
-- [ ] Executive report PDF per district/month (flow F7).
+- [x] Executive report PDF per district/month (flow F7).
 
 ### Block D — Phases 8–9
 - [ ] Feed the environmental factor into the risk score.
