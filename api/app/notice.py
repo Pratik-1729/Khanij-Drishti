@@ -8,6 +8,11 @@ from __future__ import annotations
 
 from typing import Any
 
+DISTRICT_MR = {"Chandrapur": "चंद्रपूर", "Gadchiroli": "गडचिरोली", "Nagpur": "नागपूर", "Bhandara": "भंडारा",
+               "Yavatmal": "यवतमाळ", "Wardha": "वर्धा"}
+# Dative ("for <mineral>") forms; Marathi joins the postposition to an oblique stem.
+MINERAL_MR_FOR = {"coal": "कोळशासाठी", "limestone": "चुनखडीसाठी", "iron ore": "लोहखनिजासाठी",
+                  "manganese ore": "मँगनीज खनिजासाठी", "sand": "वाळूसाठी"}
 MINERAL_MR = {"coal": "कोळसा", "limestone": "चुनखडी", "iron ore": "लोह खनिज", "manganese ore": "मँगनीज खनिज",
               "sand": "वाळू"}
 
@@ -35,7 +40,7 @@ def propose_facts(recon: dict[str, Any], risk: dict[str, Any]) -> list[dict[str,
         "kind": "lease_identity",
         "statement_en": (f"Mining lease {lease['lease_id']} for {lease['mineral']} is held by {lease['lessee']}, "
                          f"valid from {lease['valid_from']} to {lease['valid_to']}."),
-        "statement_mr": (f"{lease['lessee']} यांच्याकडे {mr_min} साठी खाणपट्टा क्र. {lease['lease_id']} असून तो "
+        "statement_mr": (f"{lease['lessee']} यांच्याकडे {MINERAL_MR_FOR.get(lease['mineral'], mr_min + ' या खनिजासाठी')} खाणपट्टा क्र. {lease['lease_id']} असून तो "
                          f"{lease['valid_from']} ते {lease['valid_to']} पर्यंत वैध आहे."),
         "data": {k: lease[k] for k in ("lease_id", "lessee", "mineral", "valid_from", "valid_to")},
         "sources": [recon["ilms"]["record_id"]] if recon.get("ilms") else [],
@@ -82,7 +87,7 @@ def propose_facts(recon: dict[str, Any], risk: dict[str, Any]) -> list[dict[str,
             "statement_en": (f"e-Transit Passes record {_t(q['dispatched_t']['value'])} t dispatched from {span}, but MCDR "
                              f"returns declare {_t(q['declared_t']['value'])} t: {_t(g['value_t'])} t not declared."),
             "statement_mr": (f"{span_mr} या कालावधीत ई-वाहतूक पासनुसार {_t(q['dispatched_t']['value'])} टन रवाना झाले, "
-                             f"परंतु MCDR विवरणपत्रात {_t(q['declared_t']['value'])} टन घोषित; {_t(g['value_t'])} टन अघोषित."),
+                             f"परंतु MCDR विवरणपत्रात केवळ {_t(q['declared_t']['value'])} टन घोषित केले; {_t(g['value_t'])} टन अघोषित राहिले."),
             "data": {"value_t": g["value_t"]}, "sources": g["sources"],
         })
     if gaps["transit_mismatch"]["flagged"]:
@@ -169,7 +174,7 @@ def render(kind: str, lang: str, case: dict, facts: list[dict], officer: str, to
         lines += ["", "*Draft prepared only from officer-approved facts. To be reviewed, edited and signed by the "
                       "competent authority before issue. This system does not send notices or orders.*"]
     else:
-        lines += [f"**जिल्हा खनिकर्म अधिकारी कार्यालय, {d['district']}** | संदर्भ: {case['case_id']} | दिनांक: {today}", "",
+        lines += [f"**जिल्हा खनिकर्म अधिकारी कार्यालय, {DISTRICT_MR.get(d['district'], d['district'])}** | संदर्भ: {case['case_id']} | दिनांक: {today}", "",
                   f"प्रति: {d['lessee']} (खाणपट्टा क्र. {d['lease_id']})", ""]
         if ident:
             lines += [ident[key], ""]
