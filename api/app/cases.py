@@ -102,23 +102,26 @@ def decide_halt(rec_id: UUID, decision: str, officer: str, reason: str | None) -
     if rec["status"] != "pending":
         raise WorkflowError(f"Recommendation is already {rec['status']}.")
     status = "approved" if decision == "approve" else "rejected"
-    with cursor() as cur:
-        cur.execute("""UPDATE halt_recommendations SET status=%s, decided_at=now(), decided_by=%s, reason=%s
-                       WHERE rec_id=%s AND status='pending'""", (status, officer, reason.strip(), rec_id))
-        if cur.rowcount != 1:
-            raise WorkflowError("Recommendation was decided by someone else just now.")
-        _audit(cur, officer, "halt_recommendation", rec_id, status, {"reason": reason.strip()})
-    out = {"rec_id": str(rec_id), "status": status, "decided_by": officer}
+    case = None
     if status == "approved":
+        # Open the case first: if evidence capture fails, the recommendation stays pending.
         period = rec["risk"]["period"]
         case = create_case(rec["lease_id"], officer, period["start"], period["end"],
                            {"type": "halt_recommendation", "rec_id": str(rec_id), "basis": rec["basis"]})
+    with cursor() as cur:
+        cur.execute("""UPDATE halt_recommendations SET status=%s, decided_at=now(), decided_by=%s, reason=%s,
+                       case_id=%s WHERE rec_id=%s AND status='pending'""",
+                    (status, officer, reason.strip(), case["case_id"] if case else None, rec_id))
+        if cur.rowcount != 1:
+            raise WorkflowError("Recommendation was decided by someone else just now.")
+        _audit(cur, officer, "halt_recommendation", rec_id, status,
+               {"reason": reason.strip(), "case_id": case["case_id"] if case else None})
+    out = {"rec_id": str(rec_id), "status": status, "decided_by": officer}
+    if case:
         kinds = {"lease_identity", *(HALT_FACT_KINDS[b] for b in rec["basis"])}
         ids = [f["fact_id"] for f in case["facts"] if f["kind"] in kinds]
         review_facts(case["case_id"], officer, approve=ids, reject=[],
                      note=f"Approved with halt recommendation {rec_id}")
-        with cursor() as cur:
-            cur.execute("UPDATE halt_recommendations SET case_id=%s WHERE rec_id=%s", (case["case_id"], rec_id))
         docs = draft_documents(case["case_id"], officer, "halt_order")
         out.update({"case_id": case["case_id"], "draft_order": docs})
     return out
