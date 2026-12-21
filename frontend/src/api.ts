@@ -1,7 +1,17 @@
 // Thin typed client for the KhanijDrishti API (see DATA_CONTRACT.md section 6).
-import type { FeatureCollection, Point, Polygon, MultiPolygon } from 'geojson';
+import type { Feature, FeatureCollection, Point, Polygon, MultiPolygon } from 'geojson';
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api';
+
+async function send<T>(method: string, path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try { const j = await res.json(); if (j?.detail) detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* not JSON */ }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
 
 async function get<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
   const qs = new URLSearchParams();
@@ -47,4 +57,58 @@ export const api = {
   permits: () => get<FeatureCollection<MultiPolygon, PermitProps>>('/permits'),
   layers: (aoi: string) => get<Layer[]>('/layers', { aoi, overlay: true }),
   kpis: (district?: string) => get<Kpis>('/kpis', { district }),
+};
+
+// ---- Major-mineral leases, lease audit and change review (DATA_CONTRACT sections 8-10)
+export interface LeaseProps {
+  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string;
+  area_ha: number; planted_scenario: string; audit_buffer_m: number; simulated: boolean;
+  approved_annual_quota_t?: number;
+}
+export interface AuditCandidate {
+  candidate_id: string; inside_m2: number; outside_m2: number; change_score: number | null; review_status: string;
+  centroid: Point;
+}
+export interface AuditRow {
+  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string;
+  planted_scenario: string; simulated: boolean; buffer_m: number; lease_area_ha: number; job_id: string | null;
+  before_date: string | null; after_date: string | null; inside_change_m2: number; outside_change_m2: number;
+  candidates: AuditCandidate[]; rank: number; flags: string[];
+}
+export interface AuditResult {
+  runs: { job_id: string; aoi_id: string; before_date: string; after_date: string; method: string }[];
+  lease_count: number; flagged_count: number; leases: AuditRow[]; disclaimer: string;
+}
+export interface CandidateProps {
+  job_id: string; candidate_id: string; area_m2: number; change_score: number | null; mean_dbsi: number | null;
+  mean_dndvi: number | null; review_status: string; reviewed_by: string | null; reviewed_at: string | null;
+  review_note: string | null; inside_m2: number; outside_m2: number; location: 'inside' | 'outside';
+}
+export interface ChangeRun {
+  job_id: string; aoi_id: string; before_date: string; after_date: string; method: string; candidate_count: number;
+  overlay: { url: string; bounds_wgs84: [number, number, number, number] | null } | null;
+  review_counts: Record<string, number>;
+}
+export interface RiskFactor { factor: string; value: number; weight: number; points: number; detail: string; sources: string[] }
+export interface LeaseRisk {
+  lease_id: string; district: string; score: number; level: 'high' | 'medium' | 'low'; quota_state: string;
+  factors: RiskFactor[]; halt_recommended: boolean; halt_basis: string[]; rank?: number;
+}
+export interface LeaseDetail {
+  lease: Feature<Polygon | MultiPolygon, LeaseProps>;
+  audit_buffer: Feature<Polygon | MultiPolygon, { lease_id: string }>;
+}
+export interface CaseSummary { case_id: string; lease_id: string; status: string }
+
+export const leaseApi = {
+  leases: (f: { district?: string; aoi?: string } = {}) => get<FeatureCollection<Polygon | MultiPolygon, LeaseProps>>('/leases', f),
+  lease: (id: string) => get<LeaseDetail>(`/leases/${encodeURIComponent(id)}`),
+  audit: (district?: string) => get<AuditResult>('/lease-audit', { district }),
+  candidates: (id: string) => get<FeatureCollection<Polygon | MultiPolygon, CandidateProps>>(`/lease-audit/${encodeURIComponent(id)}/candidates`),
+  latestRun: (aoi: string) => get<ChangeRun>('/change-runs/latest', { aoi }),
+  risk: (district?: string) => get<{ leases: LeaseRisk[] }>('/risk', { district }),
+  allLayers: (aoi: string) => get<Layer[]>('/layers', { aoi }),
+  review: (jobId: string, candidateId: string, body: { officer: string; decision: 'accept' | 'reject' | 'reset'; note?: string }) =>
+    send<{ review_status: string }>('POST', `/change-runs/${jobId}/candidates/${encodeURIComponent(candidateId)}/review`, body),
+  openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
 };

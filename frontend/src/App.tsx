@@ -1,11 +1,15 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, LayoutDashboard, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
+import { Activity, GitCompareArrows, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
+import './screens.css';
 
 const TerrainWorkbench = lazy(() => import('./components/TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
 const OperationsDashboard = lazy(() => import('./components/OperationsDashboard'));
+const LeaseAudit = lazy(() => import('./components/LeaseAudit'));
+const ChangeReview = lazy(() => import('./components/ChangeReview'));
+const OFFICER = 'DMO (demo officer)';
 type Theme = 'light' | 'dark';
 
 export default function App() {
@@ -13,6 +17,8 @@ export default function App() {
   const [role, setRole] = useState<Role>('officer');
   const [view, setView] = useState<AppView>('operations');
   const [search, setSearch] = useState('');
+  const [district, setDistrict] = useState(() => localStorage.getItem('kd-district') ?? '');
+  const [leaseId, setLeaseId] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('kd-theme') === 'dark' ? 'dark' : 'light');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed-v2') === 'true');
 
@@ -20,6 +26,7 @@ export default function App() {
     localStorage.setItem('kd-theme', theme);
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(() => { localStorage.setItem('kd-district', district); }, [district]);
   useEffect(() => { localStorage.setItem('kd-sidebar-collapsed-v2', String(sidebarCollapsed)); }, [sidebarCollapsed]);
 
   return (
@@ -49,6 +56,12 @@ export default function App() {
           <button type="button" className={view === 'terrain' ? 'active' : ''} aria-label={t('terrain_evidence')} title={t('terrain_evidence')} aria-current={view === 'terrain' ? 'page' : undefined} onClick={() => setView('terrain')}>
             <Mountain size={18} /><span>{t('terrain_evidence')}</span>
           </button>
+          <button type="button" className={view === 'audit' ? 'active' : ''} aria-label={t('nav_lease_audit')} title={t('nav_lease_audit')} aria-current={view === 'audit' ? 'page' : undefined} onClick={() => setView('audit')}>
+            <ListOrdered size={18} /><span>{t('nav_lease_audit')}</span>
+          </button>
+          <button type="button" className={view === 'change' ? 'active' : ''} aria-label={t('nav_change_review')} title={t('nav_change_review')} aria-current={view === 'change' ? 'page' : undefined} onClick={() => setView('change')}>
+            <GitCompareArrows size={18} /><span>{t('nav_change_review')}</span>
+          </button>
         </nav>
         <div className="sidebar-bottom">
           <div className="environment-chip"><span className="environment-dot" /><span>{t('sample_environment')}</span></div>
@@ -58,11 +71,15 @@ export default function App() {
       <div className="app-main">
         <TopBar role={role} onRole={setRole} view={view} theme={theme}
           onTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
-          search={search} onSearch={setSearch} />
-        <div className={`app-content ${view === 'terrain' ? 'terrain-content' : 'operations-content'}`} id="main-content" tabIndex={-1}>
+          search={search} onSearch={setSearch} district={district} onDistrict={setDistrict} />
+        <div className={`app-content ${view === 'terrain' ? 'terrain-content' : view === 'operations' ? 'operations-content' : 'screen-content'}`} id="main-content" tabIndex={-1}>
           <WorkflowStepper view={view} />
           <Suspense fallback={<div className="terrain-loading">{t('loading_workspace')}</div>}>
-            {view === 'terrain' ? <TerrainWorkbench theme={theme} /> : <OperationsDashboard search={search} theme={theme} />}
+            {view === 'terrain' && <TerrainWorkbench theme={theme} />}
+            {view === 'operations' && <OperationsDashboard search={search} theme={theme} />}
+            {view === 'audit' && <LeaseAudit district={district} officer={OFFICER} selected={leaseId} onSelect={setLeaseId}
+              onReviewChange={(id) => { setLeaseId(id); setView('change'); }} />}
+            {view === 'change' && <ChangeReview district={district} officer={OFFICER} leaseId={leaseId} onLease={setLeaseId} />}
           </Suspense>
         </div>
       </div>

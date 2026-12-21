@@ -3,11 +3,14 @@ import { Bell, ChevronDown, Moon, Search, Sun } from 'lucide-react';
 import { useI18n, type Lang } from '../i18n';
 
 export type Role = 'officer' | 'collector' | 'squad';
-export type AppView = 'terrain' | 'operations';
+export type AppView = 'terrain' | 'operations' | 'audit' | 'change';
+export const DISTRICTS = ['Chandrapur', 'Gadchiroli', 'Nagpur'] as const;
+const VIEW_LABEL = { operations: 'district_overview', terrain: 'terrain_evidence', audit: 'nav_lease_audit', change: 'nav_change_review' } as const;
 
-export function TopBar({ role, onRole, view, theme, onTheme, search, onSearch }: {
+export function TopBar({ role, onRole, view, theme, onTheme, search, onSearch, district, onDistrict }: {
   role: Role; onRole: (r: Role) => void; view: AppView;
   theme: 'light' | 'dark'; onTheme: () => void; search: string; onSearch: (q: string) => void;
+  district: string; onDistrict: (d: string) => void;
 }) {
   const { t, lang, setLang } = useI18n();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -29,7 +32,7 @@ export function TopBar({ role, onRole, view, theme, onTheme, search, onSearch }:
       <div className="command-context">
         <span className="context-crumb">{t('maharashtra')}</span><ChevronDown size={14} aria-hidden="true" />
         <span className="context-divider" />
-        <strong>{t(view === 'operations' ? 'district_overview' : 'terrain_evidence')}</strong>
+        <strong>{t(VIEW_LABEL[view])}</strong>
       </div>
       <label className="global-search">
         <Search size={16} aria-hidden="true" />
@@ -38,6 +41,12 @@ export function TopBar({ role, onRole, view, theme, onTheme, search, onSearch }:
         <kbd>Ctrl K</kbd>
       </label>
       <div className="command-actions">
+        <label className="role-preview district-select"><span>{t('district_select')}</span>
+          <select value={district} onChange={(e) => onDistrict(e.target.value)} aria-label={t('district_select')}>
+            <option value="">{t('all_districts')}</option>
+            {DISTRICTS.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        </label>
         <label className="role-preview"><span>{t('role_preview')}</span>
           <select value={role} onChange={(e) => onRole(e.target.value as Role)} aria-label={t('role_preview')}>
             <option value="officer">{t('role_officer')}</option>

@@ -66,7 +66,7 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [ ] Build the UI shell from `docs/ui-reference.html` **first**: light/dark tokens, labelled sidebar, top bar (search, district, मराठी, theme), right details panel.
 - [ ] Restyle the existing operations dashboard and Cesium terrain step into the shell.
 - [ ] Before/after swipe with change-mask overlay; candidate accept/reject/edit; "Open case" from a candidate.
-- [ ] Lease audit ranked list screen (flow F2).
+- [x] Lease audit ranked list screen (flow F2).
 
 ### Block B — Phase 6
 - [ ] Lease reconciliation table and chart: measured vs e-TP vs weighbridge vs MCDR vs quota (flow F4).

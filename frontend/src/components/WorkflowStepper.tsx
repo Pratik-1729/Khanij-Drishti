@@ -5,7 +5,7 @@ const steps = ['workflow_select', 'workflow_change', 'workflow_terrain', 'workfl
 
 export function WorkflowStepper({ view }: { view: AppView }) {
   const { t } = useI18n();
-  const current = view === 'operations' ? 1 : 3;
+  const current = view === 'operations' ? 1 : view === 'terrain' ? 3 : 2;
   return (
     <nav className="workflow-strip" aria-label={t('workflow_label')}>
       <ol>
