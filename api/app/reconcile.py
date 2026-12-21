@@ -163,7 +163,7 @@ def reconcile(lease: dict, start: str, end: str, systems: StateSystems, audit_ro
         "quantities": {
             "measured_t": {"value": measured_t, "uncertainty_t_1sigma": measured_sigma_t, "volume_m3": round(volume),
                            "bulk_density_t_m3": density, "note": survey_note, "sources": measured_sources},
-            "dispatched_t": {"value": dispatched_t, "passes": passes, "sources": _ids(etp)},
+            "dispatched_t": {"value": dispatched_t, "passes": passes, "night_passes": night, "sources": _ids(etp)},
             "weighed_t": {"value": weighed_t, "sources": _ids(wb)},
             "declared_t": {"value": declared_t, "sources": _ids(mcdr)},
             "allowed_t": {"value": allowed_t, "sources": [f"ILMS-{lid}"]},
@@ -172,6 +172,10 @@ def reconcile(lease: dict, start: str, end: str, systems: StateSystems, audit_ro
         "quota_state": quota_state,
         "checks": checks,
         "royalty": royalty_out,
+        "boundary_audit": ({k: (str(audit_row[k]) if k == "job_id" else audit_row.get(k))
+                            for k in ("job_id", "before_date", "after_date", "inside_change_m2", "outside_change_m2",
+                                      "flags", "buffer_m")}
+                           if audit_row and audit_row.get("job_id") else None),
         "flags": flags,
         "thresholds": {"gap_tolerance": GAP_TOLERANCE, "night_pass_share": NIGHT_PASS_SHARE,
                        "quota_approaching": QUOTA_APPROACHING},

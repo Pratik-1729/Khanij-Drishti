@@ -40,10 +40,10 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [x] `permits.verify` worker: spatial overlap, validity dates, volume → tonnes, reconciliation gaps, royalty at risk; every output cites its source records. *Done: `POST /permits/verify` and `GET /leases/{id}/reconciliation`.*
 
 ### Block C — Phase 7
-- [ ] Quota engine and explainable risk score (weighted, cited factors).
-- [ ] Halt-recommendation queue: officer approve/reject with audit trail. The system never halts on its own.
-- [ ] Case record, evidence manifest (hashes, calculations, model/tool versions).
-- [ ] Marathi/English notice or draft order generated only from approved facts.
+- [x] Quota engine and explainable risk score (weighted, cited factors).
+- [x] Halt-recommendation queue: officer approve/reject with audit trail. The system never halts on its own.
+- [x] Case record, evidence manifest (hashes, calculations, model/tool versions).
+- [x] Marathi/English notice or draft order generated only from approved facts.
 - [ ] Executive report PDF per district/month (flow F7).
 
 ### Block D — Phases 8–9

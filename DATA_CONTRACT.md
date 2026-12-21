@@ -240,3 +240,61 @@ The response also lists the `runs` used, `lease_count`, `flagged_count` and a `d
 | `thresholds`, `simulated`, `disclaimer` | |
 
 Pass `measured: {volume_m3, uncertainty_m3_1sigma, source}` to use a terrain or survey volume instead of the mock surveys.
+
+## 12. Risk, halt approval, cases and notices (Phase 7, L6, flows F1/F3)
+
+Everything here is a recommendation for an officer. The system never halts a lease or sends a notice.
+Officer names are free text until Phase 10 sign-in. Every state change writes an `audit_log` row.
+
+**Risk score (`risk/1`).** `GET /risk?district=&aoi=&start=&end=` ranks every lease;
+`GET /leases/{id}/risk` scores one. Score = sum of `weight x value` (value 0..1), capped at 100.
+Levels: high >= 50, medium >= 25. One fully developed serious violation alone is "high".
+
+| Factor | Weight | Value reaches 1.0 at |
+|---|---|---|
+| outside_boundary_change | 60 | 5 ha of change outside the lease (latest change.detect run) |
+| activity_after_expiry | 60 | any removal after the lease expired |
+| over_quota | 50 | 10% above the approved quota |
+| unaccounted_removal | 50 | 10% measured but not dispatched (once flagged, >5%) |
+| under_declaration | 50 | 15% dispatched but not in MCDR (once flagged) |
+| transit_mismatch | 30 | 10% weighed above e-TP (once flagged) |
+| environmental_flag | 20 | Phase 8; always 0 for now |
+| etp_night_passes | 10 | 20% of passes issued at night |
+
+Each factor returns `value`, `weight`, `points`, `detail` and `sources` (record ids). `rules` repeats the
+weights and thresholds so the screen can show "how this was computed".
+
+**Halt rule.** `halt_recommended` is true, with `halt_basis`, when quota is over, outside-boundary change
+is >= 2 ha, or removal continued after expiry.
+
+**Halt queue.**
+- `POST /halt-recommendations/scan?district=` raises one *pending* recommendation per lease that meets
+  the rule (never a duplicate).
+- `GET /halt-recommendations?status=pending|approved|rejected`.
+- `POST /halt-recommendations/{rec_id}/decision` with `{"decision": "approve"|"reject", "officer": "...",
+  "reason": "..."}`. A reason is required either way. Approval opens a case, approves the lease-identity
+  and basis facts, and drafts a halt order in English and Marathi. Rejection closes the recommendation.
+  Deciding twice returns 409.
+
+**Cases.**
+- `POST /cases` `{"lease_id", "officer", "start", "end", "note"}` opens a case by hand (201).
+- `GET /cases?status=&lease_id=`, `GET /cases/{case_id}` (facts, documents, audit trail).
+- `GET /cases/{case_id}/manifest`: the frozen evidence manifest (`case-manifest/1`). It holds the
+  full reconciliation, the risk score, the change-run lineage (source scene hashes, method), tool
+  versions and the formulas used. Its SHA-256 is `manifest_sha256` on the case and is printed on
+  every notice.
+- Case status: `open` -> `notice_drafted` -> `notice_approved` (-> `closed`).
+
+**Facts.** Each case proposes facts from its evidence (`lease_identity`, `outside_boundary_change`,
+`over_quota`, `unaccounted_removal`, `under_declaration`, `transit_mismatch`, `activity_after_expiry`,
+`etp_night_passes`, `royalty_at_risk`), each with an English and a Marathi statement, data and sources.
+`POST /cases/{id}/facts/review` `{"officer", "approve": ["F02"], "reject": ["F05"], "note"}`.
+
+**Documents.** `POST /cases/{id}/documents` `{"officer", "kind": "show_cause_notice"|"halt_order"}` drafts
+both languages from **approved facts only** (409 if only the lease identity is approved). A new draft
+supersedes the earlier draft of the same kind. `GET /cases/{id}/documents/{doc_id}` returns Markdown
+with `X-Document-SHA256` and `X-Document-Status` headers. `POST /cases/{id}/documents/{doc_id}/approve`
+`{"officer"}` approves a draft for issue; only drafts can be approved.
+
+`GET /audit/{case_id or rec_id}` returns the audit trail. Errors: 404 unknown lease/case/document,
+409 workflow rule broken (missing officer or reason, already decided, nothing approved).

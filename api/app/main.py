@@ -23,6 +23,8 @@ from . import assets as asset_store
 from .aois import AOIS
 from .audit import lease_audit
 from .reconcile import LeaseNotFound, verify_lease
+from . import cases as case_flow
+from fastapi.responses import PlainTextResponse
 from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
 from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
@@ -609,6 +611,131 @@ def queue_permits_verify(request: PermitVerifyRequest):
         raise HTTPException(503, "Worker queue is unavailable. Check RabbitMQ and retry.") from exc
     return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
             "contract_version": "permits.verify/1"}
+
+
+# ---------------------------------------------------------------- Phase 7 (L6): risk, halts, cases, notices
+class HaltDecision(BaseModel):
+    decision: str
+    officer: str
+    reason: str
+
+
+class CaseCreate(BaseModel):
+    lease_id: str
+    officer: str
+    start: str = "2024-01"
+    end: str = "2025-12"
+    note: Optional[str] = None
+
+
+class FactReview(BaseModel):
+    officer: str
+    approve: list[str] = []
+    reject: list[str] = []
+    note: Optional[str] = None
+
+
+class DraftRequest(BaseModel):
+    officer: str
+    kind: str = "show_cause_notice"
+
+
+class OfficerAction(BaseModel):
+    officer: str
+
+
+def _flow(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (case_flow.NotFound, LeaseNotFound) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except case_flow.WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/risk", summary="Explainable risk score for every lease, ranked (SIMULATED records)")
+def risk_ranking(district: Optional[str] = None, aoi: Optional[str] = None,
+                 start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    ranked = case_flow.risk_ranking(district, aoi, start, end)
+    return {"risk_version": "risk/1", "period": {"start": start, "end": end}, "count": len(ranked),
+            "leases": ranked, "simulated": True}
+
+
+@app.get("/leases/{lease_id}/risk", summary="Explainable risk score and quota state for one lease")
+def lease_risk(lease_id: str, start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    return _flow(case_flow.lease_risk, lease_id, start, end)
+
+
+@app.post("/halt-recommendations/scan", summary="Raise halt recommendations for leases that meet the halt rule")
+def halt_scan(district: Optional[str] = None, start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    return case_flow.scan_halts(district, start, end)
+
+
+@app.get("/halt-recommendations", summary="Halt recommendation queue (officer review)")
+def halt_list(status: Optional[str] = Query(None, pattern="^(pending|approved|rejected)$")):
+    return case_flow.list_halts(status)
+
+
+@app.post("/halt-recommendations/{rec_id}/decision",
+          summary="Officer approves or rejects a halt recommendation, with a reason")
+def halt_decide(rec_id: UUID, body: HaltDecision):
+    return _flow(case_flow.decide_halt, rec_id, body.decision, body.officer, body.reason)
+
+
+@app.post("/cases", status_code=201, summary="Open an enforcement case with a hashed evidence manifest")
+def case_create(body: CaseCreate):
+    _check_months(body.start, body.end)
+    origin = {"type": "manual", "note": body.note} if body.note else {"type": "manual"}
+    return _flow(case_flow.create_case, body.lease_id, body.officer, body.start, body.end, origin)
+
+
+@app.get("/cases", summary="Enforcement cases")
+def case_list(status: Optional[str] = None, lease_id: Optional[str] = None):
+    return case_flow.list_cases(status, lease_id)
+
+
+@app.get("/cases/{case_id}", summary="Case with facts, documents and audit trail")
+def case_detail(case_id: str):
+    return _flow(case_flow.get_case, case_id)
+
+
+@app.get("/cases/{case_id}/manifest", summary="The frozen evidence manifest (its SHA-256 is on the case)")
+def case_manifest(case_id: str):
+    return _flow(case_flow.get_manifest, case_id)
+
+
+@app.post("/cases/{case_id}/facts/review", summary="Officer approves or rejects proposed facts")
+def case_facts_review(case_id: str, body: FactReview):
+    return _flow(case_flow.review_facts, case_id, body.officer, body.approve, body.reject, body.note)
+
+
+@app.post("/cases/{case_id}/documents", status_code=201,
+          summary="Draft an English + Marathi show-cause notice or halt order from approved facts only")
+def case_draft(case_id: str, body: DraftRequest):
+    return _flow(case_flow.draft_documents, case_id, body.officer, body.kind)
+
+
+@app.get("/cases/{case_id}/documents/{doc_id}", response_class=PlainTextResponse,
+         summary="Document text (Markdown)")
+def case_document(case_id: str, doc_id: UUID):
+    text, doc = _flow(case_flow.document_text, case_id, doc_id)
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
+                             headers={"X-Document-SHA256": doc["sha256"].strip(),
+                                      "X-Document-Status": doc["status"]})
+
+
+@app.post("/cases/{case_id}/documents/{doc_id}/approve",
+          summary="Officer approves a draft for issue (the system never sends it)")
+def case_document_approve(case_id: str, doc_id: UUID, body: OfficerAction):
+    return _flow(case_flow.approve_document, case_id, doc_id, body.officer)
+
+
+@app.get("/audit/{entity_id}", summary="Audit trail for a case or halt recommendation")
+def audit_log(entity_id: str):
+    return case_flow.audit_trail(entity_id)
 
 
 @app.get("/leases/{lease_id}", summary="One major-mineral lease with its audit buffer ring (SIMULATED)")
