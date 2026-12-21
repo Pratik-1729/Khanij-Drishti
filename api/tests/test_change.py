@@ -113,10 +113,12 @@ class ChangeWorkerTests(unittest.TestCase):
              patch.object(worker, "_read_private_object", side_effect=objects.__getitem__), \
              patch.object(worker, "check_cancelled"), patch.object(worker, "update_progress"), \
              patch.object(worker.assets, "store_job_result") as store, \
+             patch.object(worker, "store_change_run") as store_run, \
              patch.object(worker.assets, "update_job_asset_status"), \
              patch.object(worker.assets, "finish_job") as finish:
             worker.run_change_detect(envelope, {"aoi_id": "CG_Korba_Gevra_coal", "detector": {"min_area_m2": 1000}})
         stored = store.call_args.args[1]
+        store_run.assert_called_once_with(job_id, stored)
         self.assertEqual(stored["sources"][0]["sha256"], "a" * 64)
         self.assertEqual(stored["method"]["parameters"]["min_area_m2"], 1000.0)
         status, progress, summary = finish.call_args.args[1:4]

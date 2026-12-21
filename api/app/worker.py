@@ -13,6 +13,7 @@ from uuid import UUID
 import pika
 
 from . import assets
+from .audit import store_change_run
 from .change import ChangeInputError, detect_change, validate_change_result
 from .config import RABBITMQ_URL
 from .db import pool
@@ -240,6 +241,7 @@ def run_change_detect(envelope: JobEnvelope, parameters: dict) -> None:
     check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 85)
     assets.store_job_result(job_id, result)
+    store_change_run(job_id, result)
     check_cancelled(envelope.job_id)
     assets.update_job_asset_status(job_id, "validated")
     assets.finish_job(job_id, "complete", 100, {

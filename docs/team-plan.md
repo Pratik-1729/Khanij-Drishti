@@ -30,7 +30,7 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 ### Block A — Phase 5
 - [x] Extend `leases` for major minerals: mineral, lessee, validity, AOI; load synthetic Chandrapur, Gadchiroli and Nagpur leases (tagged Simulated). *Done: `leases` table, 9 simulated leases with planted scenarios, `GET /leases` and `GET /leases/{id}` (DATA_CONTRACT section 8).*
 - [x] `change.detect` worker contract and job status in RabbitMQ. *Done: `POST /change/detect`, contract `change.detect/1` (DATA_CONTRACT section 9) with the dBSI/dNDVI baseline as the reference detector.*
-- [ ] `lease.audit` endpoint: inside vs outside-buffer change per lease, ranked.
+- [x] `lease.audit` endpoint: inside vs outside-buffer change per lease, ranked. *Done: `GET /lease-audit` (DATA_CONTRACT section 10); change runs and candidates now persist in PostGIS.*
 - [ ] Store change masks and polygons in MinIO with SHA-256 lineage.
 - [ ] Review and merge Block A branches; sign off the checkpoint.
 

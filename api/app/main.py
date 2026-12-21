@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import assets as asset_store
 from .aois import AOIS
+from .audit import lease_audit
 from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
 from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
@@ -547,6 +548,15 @@ def leases(aoi: Optional[str] = None, district: Optional[str] = None, mineral: O
         where += " AND %s BETWEEN valid_from AND valid_to"
         params = [*params, active_on]
     return feature_collection("SELECT * FROM leases", where, params, "ORDER BY lease_id")
+
+
+@app.get("/lease-audit", summary="Lease boundary audit: change inside vs outside each lease, ranked (flow F2)")
+def lease_audit_route(aoi: Optional[str] = None, district: Optional[str] = None,
+                      job_id: Optional[UUID] = Query(None, description="one change.detect run; default latest per AOI"),
+                      buffer_m: Optional[int] = Query(None, ge=10, le=5000,
+                                                      description="outside ring width; default each lease's audit_buffer_m"),
+                      min_outside_m2: float = Query(1000, ge=0, description="outside area that raises a flag")):
+    return lease_audit(aoi, district, job_id, buffer_m, min_outside_m2)
 
 
 @app.get("/leases/{lease_id}", summary="One major-mineral lease with its audit buffer ring (SIMULATED)")

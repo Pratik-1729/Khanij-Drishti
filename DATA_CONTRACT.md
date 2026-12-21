@@ -104,6 +104,7 @@ Base URL `http://localhost:8000` (or `/api` through the web container). Full doc
 | `GET /leases?aoi=&district=&mineral=&scenario=&active_on=YYYY-MM-DD` | SIMULATED major-mineral lease polygons (section 8) |
 | `GET /leases/{lease_id}` | one lease + its audit buffer ring (`audit_buffer_m` outside the boundary) |
 | `POST /change/detect` (multipart: `before`, `after` GeoTIFF, `aoi_id`, optional dates and thresholds) | 202 + `job_id`, `job_access_token`; result via `GET /jobs/{id}/result` (section 9) |
+| `GET /lease-audit?aoi=&district=&job_id=&buffer_m=&min_outside_m2=1000` | leases ranked by change outside their boundary (section 10) |
 | `GET /detections?aoi=&permit_id=&cls=&night=&inside_permit=` | detection points |
 | `GET /etp?permit_id=&district=&flag=night\|over_permit\|rapid_repeat` | e-TP rows |
 | `GET /layers?aoi=&kind=&overlay=true` | image list with `url`, `bounds`, `acq_date` |
@@ -174,3 +175,24 @@ Both scenes are stored in MinIO with SHA-256 before the job is queued. The Rabbi
 | `warnings`, `disclaimer` | resampling, truncation, reflectance-offset notes; "not a finding" text for the UI |
 
 Candidate properties: `candidate_id` (`C0001`…), `area_m2`, `pixel_count`, `mean_dbsi`, `mean_dndvi`, `change_score` (0 to 1, ranks candidates within one job only), `confidence` (null for the baseline, 0 to 1 only from a calibrated model), `lease_id` and `inside_lease` (filled by the lease audit, null here), `review_status` (`needs_review`, `accepted`, `rejected`, `edited`), `simulated`.
+
+## 10. Lease boundary audit (`GET /lease-audit`, Phase 5, flow F2)
+
+When a `change.detect` job completes, the worker also saves the run (`change_runs`) and its candidates (`change_candidates`) in PostGIS. The audit then takes, for each lease, the **latest** completed run of its AOI (or the run named by `job_id`) and measures candidate area:
+
+- **inside** the lease polygon: expected mining activity, feeds L2 reconciliation;
+- in the **outside ring**, `buffer_m` wide around the boundary (default: the lease's `audit_buffer_m`, 500 m): a boundary-violation candidate.
+
+Candidates an officer has marked `rejected` are left out. Leases are ranked by outside area, then inside area.
+
+Each lease row has: `rank`, lease fields (`lease_id`, `aoi_id`, `district`, `mineral`, `lessee`, `valid_from`, `valid_to`, `planted_scenario`, `simulated`, `lease_area_ha`), `buffer_m`, the run used (`job_id`, `before_date`, `after_date`, `method`, `method_version`), `inside_change_m2`, `outside_change_m2`, `candidates` (each with `candidate_id`, `inside_m2`, `outside_m2`, `change_score`, `review_status`, `centroid`) and `flags`:
+
+| Flag | Meaning |
+|---|---|
+| `outside_boundary_candidate` | outside-ring change ≥ `min_outside_m2` (default 1,000 m²) |
+| `inside_lease_activity` | some change inside the lease |
+| `activity_after_lease_expiry` | inside change and the after scene is later than `valid_to` |
+| `no_change` | a run exists but nothing above the thresholds |
+| `no_satellite_pass` | no completed change run for this lease's AOI yet |
+
+The response also lists the `runs` used, `lease_count`, `flagged_count` and a `disclaimer`. Flags are review prompts, not findings.
