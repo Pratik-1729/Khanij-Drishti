@@ -35,9 +35,9 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [ ] Review and merge Block A branches; sign off the checkpoint.
 
 ### Block B — Phase 6
-- [ ] Lease schema: annual/monthly quota, bulk density, royalty rate (placeholder configuration, labelled).
-- [ ] Read-only mock connectors for CSM I3MS/I4MS (permits, e-TP, royalty) and ILMS behind a documented interface.
-- [ ] `permits.verify` worker: spatial overlap, validity dates, volume → tonnes, reconciliation gaps, royalty at risk; every output cites its source records.
+- [x] Lease schema: annual/monthly quota, bulk density, royalty rate (placeholder configuration, labelled). *Done: quota columns on `leases`; density and royalty in `api/app/minerals.py`.*
+- [x] Read-only mock connectors for CSM I3MS/I4MS (permits, e-TP, royalty) and ILMS behind a documented interface. *Done: `api/app/connectors.py`; AI Engineer CSVs in `14_app_data/l2/` replace the mock (DATA_CONTRACT section 11).*
+- [x] `permits.verify` worker: spatial overlap, validity dates, volume → tonnes, reconciliation gaps, royalty at risk; every output cites its source records. *Done: `POST /permits/verify` and `GET /leases/{id}/reconciliation`.*
 
 ### Block C — Phase 7
 - [ ] Quota engine and explainable risk score (weighted, cited factors).

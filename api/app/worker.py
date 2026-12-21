@@ -16,6 +16,7 @@ from . import assets
 from .audit import store_change_run
 from .change import ChangeInputError, detect_change_with_rasters, validate_change_result
 from .config import RABBITMQ_URL
+from .reconcile import LeaseNotFound, verify_lease
 from .db import pool
 from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
 from .storage import get_object
@@ -266,6 +267,23 @@ def run_change_detect(envelope: JobEnvelope, parameters: dict) -> None:
                 "message_id": envelope.message_id})
 
 
+def run_permits_verify(envelope: JobEnvelope, parameters: dict) -> None:
+    """permits.verify/1: reconcile one lease against e-TP, weighbridge, MCDR, quota and surveys."""
+    job_id = UUID(envelope.job_id)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 30, "processing")
+    result = verify_lease(parameters["lease_id"], parameters["start"], parameters["end"], parameters.get("measured"))
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    assets.finish_job(job_id, "complete", 100, {
+        "contract_version": result["contract_version"], "lease_id": result["lease"]["lease_id"],
+        "period": result["period"], "flags": result["flags"], "quota_state": result["quota_state"],
+        "royalty_at_risk_inr": result["royalty"]["royalty_at_risk_inr"], "result_available": True,
+    })
+    logger.info("Permit verification completed", extra={"job_id": envelope.job_id})
+
+
 def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
     if envelope.job_type != "demo.noop":
         raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
@@ -353,6 +371,8 @@ def on_message(channel, method, properties, body: bytes) -> None:
             run_terrain_mesh(envelope)
         elif envelope.job_type == "change.detect":
             run_change_detect(envelope, parameters)
+        elif envelope.job_type == "permits.verify":
+            run_permits_verify(envelope, parameters)
         else:
             raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
         channel.basic_ack(delivery_tag=method.delivery_tag)
@@ -360,10 +380,11 @@ def on_message(channel, method, properties, body: bytes) -> None:
         assets.finish_job(UUID(envelope.job_id), "cancelled", 100, {"message": "Cancelled by requester."},
                           "job_cancelled", str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
-    except (TerrainInputError, ChangeInputError) as exc:
+    except (TerrainInputError, ChangeInputError, LeaseNotFound) as exc:
         logger.info("Job input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
         assets.update_job_asset_status(UUID(envelope.job_id), "rejected")
-        error_code = {"terrain.compare": "invalid_geotiff_pair", "change.detect": "invalid_scene_pair"}.get(
+        error_code = {"terrain.compare": "invalid_geotiff_pair", "change.detect": "invalid_scene_pair",
+                      "permits.verify": "lease_not_found"}.get(
             envelope.job_type, "invalid_geotiff")
         assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, error_code, str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)

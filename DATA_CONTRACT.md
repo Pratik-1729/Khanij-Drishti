@@ -105,6 +105,8 @@ Base URL `http://localhost:8000` (or `/api` through the web container). Full doc
 | `GET /leases/{lease_id}` | one lease + its audit buffer ring (`audit_buffer_m` outside the boundary) |
 | `POST /change/detect` (multipart: `before`, `after` GeoTIFF, `aoi_id`, optional dates and thresholds) | 202 + `job_id`, `job_access_token`; result via `GET /jobs/{id}/result` (section 9) |
 | `GET /lease-audit?aoi=&district=&job_id=&buffer_m=&min_outside_m2=10000&min_candidate_m2=5000` | leases ranked by change outside their boundary (section 10) |
+| `GET /leases/{lease_id}/reconciliation?start=YYYY-MM&end=YYYY-MM` | `permits.verify/1` result for one lease, synchronous (section 11) |
+| `POST /permits/verify` (JSON `lease_id`, `start`, `end`, optional `measured`) | same check as a queued job; result via `GET /jobs/{id}/result` |
 | `GET /detections?aoi=&permit_id=&cls=&night=&inside_permit=` | detection points |
 | `GET /etp?permit_id=&district=&flag=night\|over_permit\|rapid_repeat` | e-TP rows |
 | `GET /layers?aoi=&kind=&overlay=true` | image list with `url`, `bounds`, `acq_date` |
@@ -136,10 +138,11 @@ Generated in code by `api/app/leases.py` and loaded with the rest of the seed da
 | `area_ha` | computed in PostGIS from the geometry |
 | `audit_buffer_m` | width of the outside-boundary ring used by the lease audit (default 500 m) |
 | `planted_scenario` | expected outcome: `compliant`, `outside_boundary`, `expired`, `under_declared`, `transit_fraud`, `over_quota` |
+| `approved_annual_quota_t`, `approved_monthly_quota_t` | approved mining-plan quota (SIMULATED); monthly = annual / 12 |
 | `simulated` | always `true` |
 | geometry | MultiPolygon, EPSG:4326 |
 
-Chandrapur boundaries are drawn around real Sentinel-2 change from the 2024-01-08 → 2025-12-28 run so the audit shows each planted case (101 outside, 102 inside only, 103 inside after expiry); Gadchiroli and Nagpur boundaries sit near the AOI centre. None is a real lease boundary. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded. Phase 6 adds quota, bulk density and royalty rate.
+Chandrapur boundaries are drawn around real Sentinel-2 change from the 2024-01-08 → 2025-12-28 run so the audit shows each planted case (101 outside, 102 inside only, 103 inside after expiry); Gadchiroli and Nagpur boundaries sit near the AOI centre. None is a real lease boundary. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded.
 
 ## 9. Change detection job (`change.detect/1`, Phase 5)
 
@@ -206,3 +209,34 @@ Each lease row has: `rank`, lease fields (`lease_id`, `aoi_id`, `district`, `min
 | `no_satellite_pass` | no completed change run for this lease's AOI yet |
 
 The response also lists the `runs` used, `lease_count`, `flagged_count` and a `disclaimer`. Flags are review prompts, not findings.
+
+## 11. Dispatch reconciliation (`permits.verify/1`, Phase 6, flow F4)
+
+**Sources.** Read-only connectors in `api/app/connectors.py` (interface `StateSystems`): I3MS/I4MS e-TP and royalty, weighbridge, IBM MCDR returns, ILMS lease register and quarterly surveys. Today only `MockStateSystems` exists: deterministic SIMULATED monthly records for the 9 demo leases (Jan 2024 to Dec 2025) with the planted scenarios built in. Every record has `record_id`, `source`, `lease_id`, `month`, `simulated`.
+
+**AI Engineer files (replace the mock per lease).** Put CSVs in `14_app_data/l2/`:
+
+| File | Columns |
+|---|---|
+| `etp_monthly.csv` | `record_id, lease_id, month, source, passes, dispatched_t, night_passes, rapid_repeat_passes, simulated` |
+| `weighbridge_monthly.csv` | `record_id, lease_id, month, source, tickets, weighed_t, simulated` |
+| `mcdr_monthly.csv` | `record_id, lease_id, month, source, production_t, despatch_t, simulated` |
+| `royalty_monthly.csv` | `record_id, lease_id, month, source, royalty_paid_inr, simulated` |
+| `survey_volumes.csv` | `record_id, lease_id, month, source, period_start, volume_m3, uncertainty_m3_1sigma, simulated` (month = period end) |
+
+**Conversion.** `api/app/minerals.py`: bulk density (t/m³) and royalty (₹/t) per mineral. **Placeholders**, flagged `placeholder: true` in every result.
+
+**Result.**
+
+| Key | Content |
+|---|---|
+| `lease`, `ilms`, `period` | the lease, its ILMS record, start/end and month count |
+| `quantities` | `measured_t` (survey m³ × density, with 1σ), `dispatched_t` (e-TP), `weighed_t`, `declared_t` (MCDR), `allowed_t` (monthly quota × months); each with `sources` |
+| `gaps` | `unaccounted_removal` (measured − dispatched), `transit_mismatch` (weighed − dispatched), `under_declaration` (dispatched − declared), `over_quota` (max(measured, dispatched) − allowed); each with `value_t`, `pct_of_reference`, `threshold_t` (5 %, and 2σ for measured), `flagged`, `sources` |
+| `quota_state` | `within`, `approaching` (> 90 %), `over` |
+| `checks` | `lease_validity`, `activity_after_expiry`, `spatial_boundary` (from the latest lease audit), `quota`, `etp_night_passes` (> 5 % at night); each `pass` / `fail` / `warn` / `no_data` with `detail` and `sources` |
+| `royalty` | `royalty_at_risk_inr` = (unaccounted + overweight + undeclared tonnes, each only when flagged) × rate, with the terms, 1σ, royalty due and paid, `placeholder_rate: true`, `sources` |
+| `flags` | flagged gaps and failed checks |
+| `thresholds`, `simulated`, `disclaimer` | |
+
+Pass `measured: {volume_m3, uncertainty_m3_1sigma, source}` to use a terrain or survey volume instead of the mock surveys.

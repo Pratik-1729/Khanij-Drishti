@@ -89,13 +89,14 @@ def load_leases(cur):
         p = f["properties"]
         cur.execute(
             """INSERT INTO leases (lease_id, aoi_id, state, district, mineral, mineral_class, lease_type, lessee,
-                 valid_from, valid_to, area_ha, audit_buffer_m, planted_scenario, simulated, geom)
+                 valid_from, valid_to, area_ha, audit_buffer_m, approved_annual_quota_t,
+                 approved_monthly_quota_t, planted_scenario, simulated, geom)
                SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s, round((ST_Area(g::geography) / 10000)::numeric, 2),
-                      %s,%s,%s, g
+                      %s,%s,%s,%s,%s, g
                FROM (SELECT ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(%s),4326)) AS g) s""",
             (p["lease_id"], p["aoi_id"], p["state"], p["district"], p["mineral"], p["mineral_class"],
              p["lease_type"], p["lessee"], p["valid_from"], p["valid_to"], p["audit_buffer_m"],
-             p["planted_scenario"], p["simulated"], json.dumps(f["geometry"])),
+             p["approved_annual_quota_t"], p["approved_monthly_quota_t"], p["planted_scenario"], p["simulated"], json.dumps(f["geometry"])),
         )
     return len(feats)
 

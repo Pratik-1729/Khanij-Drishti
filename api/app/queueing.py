@@ -20,7 +20,7 @@ MAIN_QUEUE = "kd.jobs.main"
 RETRY_QUEUE = "kd.jobs.retry.5s"
 DEAD_QUEUE = "kd.jobs.dead"
 ROUTING_KEY = "demo.noop"
-SUPPORTED_JOB_TYPES = {"demo.noop", "terrain.compare", "terrain.mesh", "change.detect"}
+SUPPORTED_JOB_TYPES = {"demo.noop", "terrain.compare", "terrain.mesh", "change.detect", "permits.verify"}
 
 
 @dataclass(frozen=True)

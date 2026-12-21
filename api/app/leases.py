@@ -64,6 +64,14 @@ _ALIGNED_BOXES = {
 }
 
 
+# Approved mining-plan quota, tonnes per year (SIMULATED). Monthly quota = annual / 12.
+_ANNUAL_QUOTA_T = {
+    "MH-CHD-ML-101": 3_000_000, "MH-CHD-ML-102": 2_000_000, "MH-CHD-ML-103": 500_000,
+    "MH-GAD-ML-201": 10_000_000, "MH-GAD-ML-202": 1_500_000, "MH-GAD-ML-203": 800_000,
+    "MH-NGP-ML-301": 150_000, "MH-NGP-ML-302": 120_000, "MH-NGP-ML-303": 80_000,
+}
+
+
 def _box(west, south, east, north):
     return [[west, south], [east, south], [east, north], [west, north], [west, south]]
 
@@ -106,6 +114,8 @@ def lease_features():
                 "valid_to": valid_to,
                 "planted_scenario": scenario,
                 "audit_buffer_m": DEFAULT_AUDIT_BUFFER_M,
+                "approved_annual_quota_t": _ANNUAL_QUOTA_T[lease_id],
+                "approved_monthly_quota_t": round(_ANNUAL_QUOTA_T[lease_id] / 12, 1),
                 "simulated": True,
             },
         })

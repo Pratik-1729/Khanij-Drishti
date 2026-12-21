@@ -31,7 +31,7 @@ CREATE TABLE permits (
 
 -- SIMULATED major-mineral mining leases for the DGM Nagpur demo (app/leases.py). Kept apart from
 -- `permits` (the original sand ghats and mining-lease sample) so the planted audit cases stay known.
--- Phase 6 adds quota, bulk density and royalty rate columns.
+-- Bulk density and royalty rate come from app/minerals.py (placeholders) by mineral.
 CREATE TABLE leases (
   lease_id          text PRIMARY KEY,
   aoi_id            text NOT NULL REFERENCES aois,
@@ -45,6 +45,8 @@ CREATE TABLE leases (
   valid_to          date NOT NULL,
   area_ha           numeric NOT NULL,
   audit_buffer_m    integer NOT NULL DEFAULT 500,
+  approved_annual_quota_t   numeric,   -- approved mining-plan quota (SIMULATED)
+  approved_monthly_quota_t  numeric,
   planted_scenario  text,
   simulated         boolean NOT NULL DEFAULT true,
   geom              geometry(MultiPolygon, 4326) NOT NULL,

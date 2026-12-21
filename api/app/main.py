@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from . import assets as asset_store
 from .aois import AOIS
 from .audit import lease_audit
+from .reconcile import LeaseNotFound, verify_lease
 from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
 from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
@@ -558,6 +559,56 @@ def lease_audit_route(aoi: Optional[str] = None, district: Optional[str] = None,
                       min_outside_m2: float = Query(10000, ge=0, description="outside area that raises a flag"),
                       min_candidate_m2: float = Query(5000, ge=0, description="ignore smaller candidates")):
     return lease_audit(aoi, district, job_id, buffer_m, min_outside_m2, min_candidate_m2)
+
+
+MONTH = r"^20\d\d-(0[1-9]|1[0-2])$"
+
+
+class MeasuredVolume(BaseModel):
+    volume_m3: float
+    uncertainty_m3_1sigma: float = 0
+    source: str = "caller-supplied volume"
+
+
+class PermitVerifyRequest(BaseModel):
+    lease_id: str
+    start: str = "2024-01"
+    end: str = "2025-12"
+    measured: Optional[MeasuredVolume] = None
+
+
+def _check_months(start: str, end: str) -> None:
+    import re
+    if not (re.match(MONTH, start) and re.match(MONTH, end)) or start > end:
+        raise HTTPException(422, "start and end must be YYYY-MM months with start <= end.")
+
+
+@app.get("/leases/{lease_id}/reconciliation",
+         summary="Reconcile a lease: measured vs e-TP vs weighbridge vs MCDR vs quota, royalty at risk (SIMULATED)")
+def lease_reconciliation(lease_id: str, start: str = "2024-01", end: str = "2025-12"):
+    """Synchronous permits.verify/1 for screens; POST /permits/verify runs the same check as a job."""
+    _check_months(start, end)
+    try:
+        return verify_lease(lease_id, start, end)
+    except LeaseNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/permits/verify", status_code=202, summary="Queue a permits.verify reconciliation job for one lease")
+def queue_permits_verify(request: PermitVerifyRequest):
+    _check_months(request.start, request.end)
+    if not one("SELECT 1 AS ok FROM leases WHERE lease_id=%s", (request.lease_id,)):
+        raise HTTPException(404, f"lease {request.lease_id} not found")
+    params = request.model_dump()
+    job_id, job_token = asset_store.create_job("permits.verify", params)
+    asset_store.finish_job(job_id, "queued", 5, {"message": "Waiting for the reconciliation worker."})
+    try:
+        publish_envelope(JobEnvelope.create(job_id, "permits.verify"))
+    except Exception as exc:
+        asset_store.finish_job(job_id, "failed", 100, {}, "queue_unavailable", "Reconciliation could not be queued.")
+        raise HTTPException(503, "Worker queue is unavailable. Check RabbitMQ and retry.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "contract_version": "permits.verify/1"}
 
 
 @app.get("/leases/{lease_id}", summary="One major-mineral lease with its audit buffer ring (SIMULATED)")
