@@ -2,17 +2,20 @@
    Rules: amber (--accent) only marks the current selection; status always pairs an icon with words;
    "needs review" is dashed, an officer decision is solid. */
 .screen-content { padding:0; }
+.app-content.screen-content { display:flex; flex-direction:column; overflow:hidden; }
+.screen-content .screen-page { flex:1; min-height:0; overflow:hidden; }
+.screen-content .three-pane, .screen-content .two-pane { min-height:0; }
 :root { --lease-line:#176B62; }
 [data-theme="dark"] { --lease-line:#5FC8B6; }
 .screen-page .muted { color:var(--muted-foreground); font-size:11px; }
-.screen-page { display:flex; flex-direction:column; gap:11px; min-height:calc(100vh - 122px); padding:18px 24px 24px; }
+.screen-page { display:flex; flex-direction:column; gap:10px; padding:14px 20px 16px; }
 .screen-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; }
 .screen-heading h1 { margin:2px 0 0; font-size:clamp(20px,2.1vw,26px); letter-spacing:-0.01em; }
 .screen-heading p { max-width:680px; margin:4px 0 0; color:var(--muted-foreground); font-size:12px; line-height:1.45; }
 .screen-heading-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:var(--muted-foreground); font-size:11px; }
 
-.three-pane { display:grid; flex:1; min-height:540px; grid-template-columns:minmax(260px,320px) minmax(0,1fr) minmax(300px,360px); gap:11px; }
-.two-pane { display:grid; flex:1; min-height:540px; grid-template-columns:minmax(0,1fr) minmax(300px,370px); gap:11px; }
+.three-pane { display:grid; flex:1; grid-template-columns:minmax(260px,320px) minmax(0,1fr) minmax(300px,360px); gap:11px; }
+.two-pane { display:grid; flex:1; grid-template-columns:minmax(0,1fr) minmax(300px,370px); gap:11px; }
 .pane { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:1px solid var(--border); border-radius:14px; background:var(--card); box-shadow:0 1px 3px #203d350d; }
 .pane-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 13px 9px; border-bottom:1px solid var(--border); }
 .pane-head h2, .panel-heading { margin:0; font-size:13px; font-weight:700; }
@@ -49,7 +52,7 @@
 .state-pill.ok { border-color:var(--success); color:var(--success); }
 
 .map-pane { position:relative; background:var(--surface); }
-.geo-canvas { display:block; width:100%; height:100%; min-height:420px; }
+.geo-canvas { display:block; width:100%; height:100%; min-height:0; flex:1; }
 .geo-bg { fill:var(--surface); }
 .geo-ring { fill:none; stroke:var(--muted-foreground); stroke-width:1.2; stroke-dasharray:5 4; vector-effect:non-scaling-stroke; }
 .geo-lease { fill:color-mix(in srgb,var(--lease-line) 10%,transparent); stroke:var(--lease-line); stroke-width:2; vector-effect:non-scaling-stroke; }
@@ -89,7 +92,7 @@
 .source-row { display:flex; flex-wrap:wrap; gap:4px 8px; color:var(--muted-foreground); font-size:10px; word-break:break-all; }
 .panel-actions, .review-actions { display:flex; flex-wrap:wrap; gap:7px; }
 .screen-page .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:32px; padding:0 12px; border:1px solid var(--border); border-radius:8px; color:var(--foreground); background:var(--card); font:inherit; font-size:12px; font-weight:650; cursor:pointer; }
-.screen-page .btn:hover:not(:disabled) { border-color:var(--primary); color:var(--primary); background:var(--secondary); }
+.screen-page .btn:hover:not(:disabled) { border-color:var(--primary); color:var(--primary-ink); background:var(--secondary); }
 .screen-page .btn.primary { border-color:var(--primary); color:var(--primary-foreground); background:var(--primary); }
 .screen-page .btn.primary:hover:not(:disabled) { color:var(--primary-foreground); background:var(--primary); filter:brightness(1.08); }
 .screen-page .btn.ghost { border-color:transparent; background:transparent; }
@@ -106,7 +109,7 @@
 .seg button + button { border-left:1px solid var(--border); }
 .seg button.on { color:var(--primary-foreground); background:var(--primary); }
 .swipe-dates { margin-left:auto; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.swipe-stage { position:relative; flex:1; min-height:420px; }
+.swipe-stage { position:relative; flex:1; min-height:0; }
 .swipe-line { stroke:var(--card); stroke-width:3; vector-effect:non-scaling-stroke; filter:drop-shadow(0 0 2px #0008); }
 .swipe-label { position:absolute; top:10px; padding:3px 8px; border-radius:6px; color:#fff; background:#000a; font-size:10px; font-weight:700; pointer-events:none; }
 .swipe-label.left { left:10px; }
@@ -131,4 +134,23 @@
   .screen-page { padding:14px; }
   .three-pane, .two-pane { grid-template-columns:1fr; }
   .geo-canvas, .swipe-stage { min-height:320px; }
+  .app-content.screen-content, .screen-content .screen-page { overflow:auto; }
 }
+
+/* 2D swipe map (Cesium) */
+.swipe-map { position:absolute; inset:0; overflow:hidden; }
+.swipe-map-canvas { position:absolute; inset:0; }
+.swipe-map-canvas .cesium-viewer, .swipe-map-canvas .cesium-widget, .swipe-map-canvas canvas { width:100%; height:100%; }
+.swipe-map .swipe-map-canvas .cesium-viewer-bottom { left:auto !important; right:12px; bottom:8px; }
+.swipe-divider { position:absolute; top:0; bottom:0; width:0; z-index:3; pointer-events:none; }
+.swipe-divider::before { content:""; position:absolute; top:0; bottom:0; left:-1.5px; width:3px; background:#fff; box-shadow:0 0 0 1px #0004, 0 0 12px #0006; }
+.swipe-handle { position:absolute; top:50%; left:-19px; display:flex; align-items:center; justify-content:center; gap:4px; width:38px; height:38px; margin-top:-19px; border:2px solid #fff; border-radius:50%; background:var(--primary); box-shadow:0 4px 14px #0005; cursor:ew-resize; pointer-events:auto; touch-action:none; }
+.swipe-handle span { width:2px; height:14px; border-radius:2px; background:var(--primary-foreground); }
+.swipe-handle:focus-visible { outline:3px solid var(--ring); outline-offset:3px; }
+.swipe-map .swipe-label { z-index:4; top:12px; }
+.swipe-zoom { position:absolute; right:12px; bottom:56px; z-index:4; display:flex; flex-direction:column; overflow:hidden; border:1px solid var(--border); border-radius:10px; background:var(--card); }
+.swipe-zoom button { display:grid; width:36px; height:36px; min-height:36px; place-items:center; border:0; color:var(--foreground); background:transparent; }
+.swipe-zoom button + button { border-top:1px solid var(--border); }
+.swipe-zoom button:hover { background:var(--muted); }
+.swipe-stage .geo-legend { z-index:4; }
+.swipe-pane .geo-legend { z-index:4; }

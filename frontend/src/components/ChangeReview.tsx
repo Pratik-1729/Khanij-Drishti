@@ -6,11 +6,12 @@ import { useI18n } from '../i18n';
 import { GeoCanvas, GeoImage, GeoPath, ScaleBar, boundsOf, type Bounds } from './GeoCanvas';
 import { nearestS2 } from './LeaseAudit';
 import { ReviewState, SimTag, ha } from './leaseShared';
+import { SwipeMap, type SwipeBasemap } from './SwipeMap';
 
 type Zoom = 'lease' | 'area';
 
-export default function ChangeReview({ district, officer, leaseId, onLease }: {
-  district: string; officer: string; leaseId: string | null; onLease: (id: string) => void;
+export default function ChangeReview({ district, officer, leaseId, onLease, theme }: {
+  district: string; officer: string; leaseId: string | null; onLease: (id: string) => void; theme: 'light' | 'dark';
 }) {
   const { t } = useI18n();
   const [leases, setLeases] = useState<FeatureCollection<Polygon | MultiPolygon, LeaseProps> | null>(null);
@@ -21,6 +22,8 @@ export default function ChangeReview({ district, officer, leaseId, onLease }: {
   const [split, setSplit] = useState(50);
   const [showMask, setShowMask] = useState(true);
   const [zoom, setZoom] = useState<Zoom>('lease');
+  const [basemap, setBasemap] = useState<SwipeBasemap>('theme');
+  const [mapFailed, setMapFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
@@ -108,9 +111,22 @@ export default function ChangeReview({ district, officer, leaseId, onLease }: {
           </div>
           <label className="map-toggle"><input type="checkbox" checked={showMask} onChange={(e) => setShowMask(e.target.checked)}
             disabled={!run?.overlay} />{t('change_mask')}</label>
+          {!mapFailed && <div className="seg" role="group" aria-label={t('basemap')}>
+            {(['theme', 'satellite'] as SwipeBasemap[]).map((b) => <button key={b} type="button" className={basemap === b ? 'on' : ''} aria-pressed={basemap === b}
+              onClick={() => setBasemap(b)}>{t(b === 'theme' ? 'basemap_theme' : 'basemap_satellite')}</button>)}
+          </div>}
           <span className="swipe-dates"><Satellite size={14} />{t('before')} <b>{before?.acq_date ?? run?.before_date ?? '–'}</b> · {t('after')} <b>{after?.acq_date ?? run?.after_date ?? '–'}</b></span>
         </div>
-        {!bounds || !detail ? <div className="pane-empty">{run === null && aoi ? t('no_satellite_run') : t('loading')}</div> : <div className="swipe-stage">
+        {!bounds || !detail ? <div className="pane-empty">{run === null && aoi ? t('no_satellite_run') : t('loading')}</div> : !mapFailed ? <div className="swipe-stage">
+          <SwipeMap theme={theme} basemap={basemap} bounds={bounds}
+            before={before?.bounds ? { url: fileUrl(before.url), bounds: before.bounds as Bounds } : null}
+            after={after?.bounds ? { url: fileUrl(after.url), bounds: after.bounds as Bounds } : null}
+            mask={run?.overlay?.bounds_wgs84 ? { url: fileUrl(run.overlay.url), bounds: run.overlay.bounds_wgs84 as Bounds } : null}
+            showMask={showMask} lease={detail.lease.geometry} ring={detail.audit_buffer.geometry} candidates={cands}
+            selected={selected} onSelect={setSelected} split={split} onSplit={setSplit}
+            beforeLabel={`${t('before')} ${before?.acq_date ?? run?.before_date ?? ''}`}
+            afterLabel={`${t('after')} ${after?.acq_date ?? run?.after_date ?? ''}`} onFail={() => setMapFailed(true)} />
+        </div> : <div className="swipe-stage">
           <GeoCanvas bounds={bounds} label={t('before_after')}>
             <defs><clipPath id="kd-after-clip"><rect x={splitX} y={0} width={1000} height={5000} /></clipPath></defs>
             <rect className="geo-bg" x={0} y={0} width={1000} height={5000} />
@@ -129,8 +145,8 @@ export default function ChangeReview({ district, officer, leaseId, onLease }: {
           <span className="swipe-label left">{t('before')} {before?.acq_date}</span>
           <span className="swipe-label right">{t('after')} {after?.acq_date}</span>
         </div>}
-        <label className="swipe-slider"><span className="visually-hidden">{t('swipe')}</span>
-          <input type="range" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} aria-label={t('swipe')} /></label>
+        {mapFailed && <label className="swipe-slider"><span className="visually-hidden">{t('swipe')}</span>
+          <input type="range" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} aria-label={t('swipe')} /></label>}
         <div className="geo-legend">
           <span><i className="lg-lease" />{t('lease_boundary')} <SimTag /></span>
           <span><i className="lg-ring" />{t('audit_ring')}</span>

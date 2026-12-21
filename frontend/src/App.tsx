@@ -78,7 +78,7 @@ export default function App() {
             {view === 'operations' && <OperationsDashboard search={search} theme={theme} />}
             {view === 'audit' && <LeaseAudit district={district} officer={OFFICER} selected={leaseId} onSelect={setLeaseId}
               onReviewChange={(id) => { setLeaseId(id); setView('change'); }} />}
-            {view === 'change' && <ChangeReview district={district} officer={OFFICER} leaseId={leaseId} onLease={setLeaseId} />}
+            {view === 'change' && <ChangeReview district={district} officer={OFFICER} leaseId={leaseId} onLease={setLeaseId} theme={theme} />}
           </Suspense>
         </div>
       </div>

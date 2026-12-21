@@ -1,18 +1,33 @@
+/* One primary colour in both themes: yellow. Fills carry dark text; where the primary colour is used
+   as text or a thin line, --primary-ink is a darker gold in light mode (6:1 on white) and the same yellow in dark. */
+:root {
+  --primary:#F3D84A; --primary-foreground:#17170F; --primary-strong:#7A5F00; --primary-ink:#7A5F00;
+  --secondary:#F8F1D2; --ring:#7A5F00;
+}
+[data-theme="dark"] {
+  --primary:#F3D84A; --primary-foreground:#17170F; --primary-strong:#F3D84A; --primary-ink:#F3D84A;
+  --secondary:#24282C; --ring:#F3D84A;
+}
+.app-shell .side-nav button.active, [data-theme="dark"] .app-shell .side-nav button.active { color:var(--foreground); }
+
+/* Cesium: keep the data attribution link, drop the ion logo (no Cesium ion assets are used). */
+.cesium-credit-logoContainer { display:none !important; }
+
 /* Glass surfaces for both themes. Loaded after styles.css and screens.css.
    Panels are translucent with a backdrop blur, a hairline light edge and a soft shadow.
    Text-heavy panels use the "strong" fill so contrast stays at WCAG AA over busy imagery.
    Falls back to solid cards when blur is unsupported or the user asks for less transparency. */
 :root {
-  --glass-fill:rgba(255,255,255,.58);
-  --glass-fill-strong:rgba(255,255,255,.76);
-  --glass-fill-soft:rgba(255,255,255,.42);
-  --glass-edge:rgba(255,255,255,.72);
+  --glass-fill:rgba(255,255,255,.80);
+  --glass-fill-strong:rgba(255,255,255,.86);
+  --glass-fill-soft:rgba(255,255,255,.55);
+  --glass-edge:rgba(255,255,255,.92);
   --glass-line:rgba(24,34,31,.10);
   --glass-highlight:inset 0 1px 0 rgba(255,255,255,.85);
   --glass-shadow:0 10px 34px rgba(20,37,29,.12), 0 1px 3px rgba(20,37,29,.06);
-  --glass-blur:blur(20px) saturate(165%);
+  --glass-blur:blur(22px) saturate(180%) brightness(1.04);
   --glass-ambient:
-    radial-gradient(1100px 700px at 8% -10%, rgba(23,107,98,.16), transparent 60%),
+    radial-gradient(1100px 700px at 8% -10%, rgba(243,216,74,.20), transparent 60%),
     radial-gradient(900px 600px at 100% 0%, rgba(242,182,43,.12), transparent 55%),
     radial-gradient(1000px 800px at 60% 110%, rgba(57,120,184,.12), transparent 60%),
     #EEF3F1;
@@ -68,7 +83,8 @@
 .app-shell .terrain-profile-card,
 .app-shell .terrain-tool-notice,
 .app-shell .terrain-floating-tool-card,
-.app-shell .terrain-results-dock {
+.app-shell .terrain-results-dock,
+.app-shell .swipe-zoom {
   border-color:var(--glass-edge);
   background:var(--glass-fill);
   box-shadow:var(--glass-highlight), var(--glass-shadow);
