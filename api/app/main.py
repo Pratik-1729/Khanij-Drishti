@@ -733,6 +733,61 @@ def case_document_approve(case_id: str, doc_id: UUID, body: OfficerAction):
     return _flow(case_flow.approve_document, case_id, doc_id, body.officer)
 
 
+# ---------------------------------------------------------------- change review screens (Developer Block A)
+class CandidateReview(BaseModel):
+    officer: str
+    decision: str
+    note: Optional[str] = None
+
+
+@app.get("/change-runs/latest", summary="Latest change run for an AOI, with overlay bounds and review counts")
+def change_run_latest(aoi: str):
+    from .audit import latest_run
+    run = latest_run(aoi)
+    if not run:
+        raise HTTPException(404, f"no change run for {aoi} yet")
+    return run
+
+
+@app.get("/change-runs/{job_id}/overlay.png", summary="Change overlay (red = changed) for the review screen")
+def change_run_overlay(job_id: UUID):
+    """The overlay is derived from public Sentinel-2 imagery, so the dashboard may show it without the job token."""
+    from .audit import overlay_object
+    key = overlay_object(job_id)
+    if not key:
+        raise HTTPException(404, "this run has no overlay (it predates artifact storage; re-run change detection)")
+    try:
+        body = get_object(key)
+    except Exception as exc:
+        raise HTTPException(503, "Object storage is unavailable.") from exc
+    try:
+        data = body.read()
+    finally:
+        body.close()
+        body.release_conn()
+    return StreamingResponse(BytesIO(data), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/lease-audit/{lease_id}/candidates", summary="Change candidates touching a lease or its audit ring (GeoJSON)")
+def lease_audit_candidates(lease_id: str, buffer_m: Optional[int] = Query(None, ge=50, le=5000)):
+    from .audit import lease_candidates
+    if not one("SELECT 1 AS ok FROM leases WHERE lease_id=%s", (lease_id,)):
+        raise HTTPException(404, f"lease {lease_id} not found")
+    return lease_candidates(lease_id, buffer_m)
+
+
+@app.post("/change-runs/{job_id}/candidates/{candidate_id}/review",
+          summary="Officer accepts or rejects a change candidate (a reason is required to reject)")
+def change_candidate_review(job_id: UUID, candidate_id: str, body: CandidateReview):
+    from .audit import review_candidate
+    try:
+        return review_candidate(job_id, candidate_id, body.officer, body.decision, body.note)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 # ---------------------------------------------------------------- Phase 8 (L5) environment, Phase 9 SAR layers
 class ChecklistUpdate(BaseModel):
     officer: str

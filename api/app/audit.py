@@ -14,7 +14,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from .db import cursor, rows
+from .db import cursor, one, rows
 
 DISCLAIMER = ("Boundary audit from satellite change candidates against SIMULATED lease boundaries. "
               "Outside-boundary change is a candidate for review, not a finding of illegal mining.")
@@ -122,3 +122,84 @@ def lease_audit(aoi: str | None = None, district: str | None = None, job_id: UUI
         "simulated_leases": True,
         "disclaimer": DISCLAIMER,
     }
+
+
+# ---------------------------------------------------------------- review screens (Developer Block A)
+def latest_run(aoi_id: str) -> dict | None:
+    """Latest change run for an AOI with its overlay bounds, for the before/after review screen."""
+    run = one("""SELECT job_id, aoi_id, before_date, after_date, method, method_version, candidate_count, completed_at
+                 FROM change_runs WHERE aoi_id=%s ORDER BY completed_at DESC LIMIT 1""", (aoi_id,))
+    if not run:
+        return None
+    ov = one("""SELECT a.metadata FROM job_assets ja JOIN assets a USING (asset_id)
+                WHERE ja.job_id=%s AND ja.role='output:change_overlay' AND a.deleted_at IS NULL""", (run["job_id"],))
+    meta = (ov or {}).get("metadata") or {}
+    run["job_id"] = str(run["job_id"])
+    run["overlay"] = ({"url": f"/change-runs/{run['job_id']}/overlay.png", "bounds_wgs84": meta.get("bounds_wgs84")}
+                      if ov else None)
+    run["review_counts"] = {r["review_status"]: r["n"] for r in rows(
+        "SELECT review_status, count(*)::int AS n FROM change_candidates WHERE job_id=%s GROUP BY 1", (run["job_id"],))}
+    return run
+
+
+def overlay_object(job_id: UUID) -> str | None:
+    r = one("""SELECT a.object_key FROM job_assets ja JOIN assets a USING (asset_id)
+               WHERE ja.job_id=%s AND ja.role='output:change_overlay' AND a.deleted_at IS NULL""", (job_id,))
+    return r["object_key"] if r else None
+
+
+def lease_candidates(lease_id: str, buffer_m: int | None = None,
+                     min_candidate_m2: float = DEFAULT_MIN_CANDIDATE_M2) -> dict[str, Any]:
+    """Candidates of the latest run that touch the lease or its audit ring, as GeoJSON for the map."""
+    sql = """
+    WITH z AS (
+      SELECT l.lease_id, l.aoi_id, l.geom,
+             ST_Difference(ST_Buffer(l.geom::geography, coalesce(%(b)s::integer, l.audit_buffer_m))::geometry,
+                           l.geom) AS ring
+      FROM leases l WHERE l.lease_id = %(l)s),
+    r AS (SELECT job_id FROM change_runs c JOIN z USING (aoi_id) ORDER BY completed_at DESC LIMIT 1)
+    SELECT c.job_id, c.candidate_id, c.area_m2, c.change_score, c.mean_dbsi, c.mean_dndvi, c.review_status,
+           c.reviewed_by, c.reviewed_at, c.review_note,
+           ST_Area(ST_Intersection(c.geom, z.geom)::geography) AS inside_m2,
+           ST_Area(ST_Intersection(c.geom, z.ring)::geography) AS outside_m2,
+           ST_AsGeoJSON(c.geom, 6)::json AS geometry
+    FROM change_candidates c JOIN r USING (job_id) CROSS JOIN z
+    WHERE c.area_m2 >= %(min)s AND ST_Intersects(c.geom, ST_Union(z.geom, z.ring))
+    ORDER BY ST_Area(ST_Intersection(c.geom, z.ring)::geography) DESC, c.area_m2 DESC"""
+    found = rows(sql, {"l": lease_id, "b": buffer_m, "min": min_candidate_m2})
+    feats = []
+    for r in found:
+        geom = r.pop("geometry")
+        r["job_id"] = str(r["job_id"])
+        for k in ("area_m2", "change_score", "mean_dbsi", "mean_dndvi", "inside_m2", "outside_m2"):
+            r[k] = None if r[k] is None else round(float(r[k]), 4 if k.startswith(("mean", "change")) else 1)
+        r["location"] = "outside" if r["outside_m2"] > r["inside_m2"] else "inside"
+        feats.append({"type": "Feature", "geometry": geom, "properties": r})
+    return {"type": "FeatureCollection", "features": feats, "lease_id": lease_id,
+            "job_id": feats[0]["properties"]["job_id"] if feats else None}
+
+
+REVIEW_DECISIONS = {"accept": "accepted", "reject": "rejected", "reset": "needs_review"}
+
+
+def review_candidate(job_id: UUID, candidate_id: str, officer: str, decision: str, note: str | None) -> dict:
+    from psycopg.types.json import Jsonb
+    officer = (officer or "").strip()
+    if not officer:
+        raise ValueError("An officer name is required.")
+    if decision not in REVIEW_DECISIONS:
+        raise ValueError("decision must be accept, reject or reset.")
+    if decision == "reject" and not (note or "").strip():
+        raise ValueError("A reason is required to reject a candidate.")
+    status = REVIEW_DECISIONS[decision]
+    with cursor() as cur:
+        cur.execute("""UPDATE change_candidates SET review_status=%s, reviewed_by=%s, reviewed_at=now(), review_note=%s
+                       WHERE job_id=%s AND candidate_id=%s RETURNING candidate_id""",
+                    (status, officer, note, job_id, candidate_id))
+        if not cur.fetchone():
+            raise LookupError("candidate not found")
+        cur.execute("""INSERT INTO audit_log (actor, entity, entity_id, action, detail)
+                       VALUES (%s,'change_candidate',%s,%s,%s)""",
+                    (officer, f"{job_id}:{candidate_id}", status, Jsonb({"note": note})))
+    return one("""SELECT candidate_id, review_status, reviewed_by, reviewed_at, review_note FROM change_candidates
+                  WHERE job_id=%s AND candidate_id=%s""", (job_id, candidate_id))
