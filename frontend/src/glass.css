@@ -1,7 +1,7 @@
-/* Primary: dark golden yellow (#D4A017) in light mode, bright yellow in dark mode. Fills carry dark text; where the primary colour is used
+/* Primary: lighter gold (#E2B33C) in light mode, bright yellow in dark mode. Fills carry dark text; where the primary colour is used
    as text or a thin line, --primary-ink is a darker gold in light mode (6:1 on white) and the same yellow in dark. */
 :root {
-  --primary:#D4A017; --primary-foreground:#17170F; --primary-strong:#7A5F00; --primary-ink:#7A5F00;
+  --primary:#E2B33C; --primary-foreground:#17170F; --primary-strong:#7A5F00; --primary-ink:#7A5F00;
   --secondary:#F8F1D2; --ring:#7A5F00;
 }
 [data-theme="dark"] {
