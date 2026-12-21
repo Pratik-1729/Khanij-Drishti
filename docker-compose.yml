@@ -102,6 +102,8 @@ services:
       ASSET_RETENTION_DAYS: ${ASSET_RETENTION_DAYS:-365}
       JOB_TIMEOUT_SECONDS: ${JOB_TIMEOUT_SECONDS:-900}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-kd_worker}:${RABBITMQ_PASSWORD:-change-this-local-rabbit-secret}@rabbitmq:5672/%2F
+    volumes:
+      - ./api/app:/srv/app             # same code as the api; restart the worker after code changes
     command: python -m app.worker
     depends_on:
       api: { condition: service_healthy }
