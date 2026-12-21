@@ -137,3 +137,53 @@ export const leaseApi = {
   reconciliation: (id: string, start?: string, end?: string) => get<Reconciliation>(`/leases/${encodeURIComponent(id)}/reconciliation`, { start, end }),
   openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
 };
+
+export interface HaltRec {
+  rec_id: string; lease_id: string; status: 'pending' | 'approved' | 'rejected'; basis: string[]; score: number; level: string;
+  period: { start: string; end: string; months: number }; created_at: string; decided_at: string | null;
+  decided_by: string | null; reason: string | null; case_id: string | null;
+}
+export interface CaseFact {
+  fact_id: string; kind: string; statement_en: string; statement_mr: string; data: Record<string, unknown>;
+  sources: string[]; status: 'proposed' | 'approved' | 'rejected'; reviewed_by: string | null; reviewed_at: string | null;
+}
+export interface CaseDoc {
+  doc_id: string; kind: 'show_cause_notice' | 'halt_order'; lang: 'en' | 'mr'; status: string; sha256: string; fact_ids: string[];
+  created_at: string; created_by: string; approved_at: string | null; approved_by: string | null; url: string;
+}
+export interface AuditEvent { at: string; actor: string; entity: string; action: string; detail: Record<string, unknown> | null }
+export interface CaseListItem {
+  case_id: string; lease_id: string; status: string; period_start: string; period_end: string; district: string;
+  origin: { type: string; basis?: string[]; rec_id?: string; note?: string }; created_at: string; created_by: string;
+}
+export interface CaseDetail extends CaseListItem {
+  lease: { lease_id: string; lessee: string; mineral: string; district: string; valid_from: string; valid_to: string; simulated: boolean };
+  manifest_key: string; manifest_sha256: string; facts: CaseFact[]; documents: CaseDoc[]; audit_trail: AuditEvent[]; simulated: boolean;
+}
+
+async function getText(path: string): Promise<string> {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${path}`);
+  return res.text();
+}
+
+export const caseApi = {
+  halts: (status?: string) => get<HaltRec[]>('/halt-recommendations', { status }),
+  scan: (district?: string) => send<{ created: unknown[]; already_pending: unknown[] }>('POST', `/halt-recommendations/scan${district ? `?district=${encodeURIComponent(district)}` : ''}`, {}),
+  decide: (recId: string, body: { decision: 'approve' | 'reject'; officer: string; reason: string }) =>
+    send<{ status: string; case_id?: string | null }>('POST', `/halt-recommendations/${recId}/decision`, body),
+  leaseRisk: (id: string) => get<LeaseRisk & { disclaimer: string }>(`/leases/${encodeURIComponent(id)}/risk`),
+  cases: () => get<CaseListItem[]>('/cases'),
+  case: (id: string) => get<CaseDetail>(`/cases/${encodeURIComponent(id)}`),
+  manifest: (id: string) => get<Record<string, unknown>>(`/cases/${encodeURIComponent(id)}/manifest`),
+  reviewFacts: (id: string, body: { officer: string; approve: string[]; reject: string[]; note?: string }) =>
+    send<unknown>('POST', `/cases/${encodeURIComponent(id)}/facts/review`, body),
+  draft: (id: string, body: { officer: string; kind: 'show_cause_notice' | 'halt_order' }) =>
+    send<CaseDoc[]>('POST', `/cases/${encodeURIComponent(id)}/documents`, body),
+  docText: (url: string) => getText(url),
+  approveDoc: (id: string, docId: string, officer: string) =>
+    send<unknown>('POST', `/cases/${encodeURIComponent(id)}/documents/${docId}/approve`, { officer }),
+};
+
+export const reportUrl = (district?: string) =>
+  `${BASE}/reports/executive${district ? `?district=${encodeURIComponent(district)}` : ''}`;

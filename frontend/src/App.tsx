@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, GitCompareArrows, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
+import { Activity, FolderOpen, Gavel, GitCompareArrows, MonitorDot, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
@@ -9,16 +9,20 @@ const OperationsDashboard = lazy(() => import('./components/OperationsDashboard'
 const LeaseAudit = lazy(() => import('./components/LeaseAudit'));
 const ChangeReview = lazy(() => import('./components/ChangeReview'));
 const Reconciliation = lazy(() => import('./components/Reconciliation'));
+const CommandCentre = lazy(() => import('./components/CommandCentre'));
+const HaltQueue = lazy(() => import('./components/HaltQueue'));
+const Cases = lazy(() => import('./components/Cases'));
 const OFFICER = 'DMO (demo officer)';
 type Theme = 'light' | 'dark';
 
 export default function App() {
   const { t } = useI18n();
   const [role, setRole] = useState<Role>('officer');
-  const [view, setView] = useState<AppView>('operations');
+  const [view, setView] = useState<AppView>('iccc');
   const [search, setSearch] = useState('');
   const [district, setDistrict] = useState(() => localStorage.getItem('kd-district') ?? '');
   const [leaseId, setLeaseId] = useState<string | null>(null);
+  const [caseId, setCaseId] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('kd-theme') === 'dark' ? 'dark' : 'light');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed-v3') !== 'false');
 
@@ -50,6 +54,9 @@ export default function App() {
         </div>
         <div className="sidebar-section-label">{t('workspace')}</div>
         <nav className="side-nav" aria-label={t('workspace')}>
+          <button type="button" className={view === 'iccc' ? 'active' : ''} aria-label={t('nav_iccc')} title={t('nav_iccc')} aria-current={view === 'iccc' ? 'page' : undefined} onClick={() => setView('iccc')}>
+            <MonitorDot size={18} /><span>{t('nav_iccc')}</span>
+          </button>
           <button type="button" className={view === 'operations' ? 'active' : ''} aria-label={t('district_overview')} title={t('district_overview')} aria-current={view === 'operations' ? 'page' : undefined} onClick={() => setView('operations')}>
             <LayoutDashboard size={18} /><span>{t('district_overview')}</span>
           </button>
@@ -64,6 +71,12 @@ export default function App() {
           </button>
           <button type="button" className={view === 'recon' ? 'active' : ''} aria-label={t('nav_reconciliation')} title={t('nav_reconciliation')} aria-current={view === 'recon' ? 'page' : undefined} onClick={() => setView('recon')}>
             <Scale size={18} /><span>{t('nav_reconciliation')}</span>
+          </button>
+          <button type="button" className={view === 'halts' ? 'active' : ''} aria-label={t('nav_halts')} title={t('nav_halts')} aria-current={view === 'halts' ? 'page' : undefined} onClick={() => setView('halts')}>
+            <Gavel size={18} /><span>{t('nav_halts')}</span>
+          </button>
+          <button type="button" className={view === 'cases' ? 'active' : ''} aria-label={t('nav_cases')} title={t('nav_cases')} aria-current={view === 'cases' ? 'page' : undefined} onClick={() => setView('cases')}>
+            <FolderOpen size={18} /><span>{t('nav_cases')}</span>
           </button>
         </nav>
         <div className="sidebar-bottom">
@@ -82,6 +95,10 @@ export default function App() {
             {view === 'operations' && <OperationsDashboard search={search} theme={theme} />}
             {view === 'audit' && <LeaseAudit district={district} officer={OFFICER} selected={leaseId} onSelect={setLeaseId}
               onReviewChange={(id) => { setLeaseId(id); setView('change'); }} />}
+            {view === 'iccc' && <CommandCentre district={district} onLease={setLeaseId}
+              onOpen={(v, id) => { if (id) setLeaseId(id); setView(v); }} />}
+            {view === 'halts' && <HaltQueue district={district} officer={OFFICER} onOpenCase={(id) => { setCaseId(id); setView('cases'); }} />}
+            {view === 'cases' && <Cases district={district} officer={OFFICER} caseId={caseId} onCase={setCaseId} />}
             {view === 'recon' && <Reconciliation district={district} leaseId={leaseId} onLease={setLeaseId} />}
             {view === 'change' && <ChangeReview district={district} officer={OFFICER} leaseId={leaseId} onLease={setLeaseId} theme={theme} />}
           </Suspense>

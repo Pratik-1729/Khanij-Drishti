@@ -3,9 +3,9 @@ import { Bell, ChevronDown, Moon, Search, Sun } from 'lucide-react';
 import { useI18n, type Lang } from '../i18n';
 
 export type Role = 'officer' | 'collector' | 'squad';
-export type AppView = 'terrain' | 'operations' | 'audit' | 'change' | 'recon';
+export type AppView = 'iccc' | 'terrain' | 'operations' | 'audit' | 'change' | 'recon' | 'halts' | 'cases';
 export const DISTRICTS = ['Chandrapur', 'Gadchiroli', 'Nagpur'] as const;
-const VIEW_LABEL = { operations: 'district_overview', terrain: 'terrain_evidence', audit: 'nav_lease_audit', change: 'nav_change_review', recon: 'nav_reconciliation' } as const;
+const VIEW_LABEL = { operations: 'district_overview', terrain: 'terrain_evidence', audit: 'nav_lease_audit', change: 'nav_change_review', recon: 'nav_reconciliation', iccc: 'nav_iccc', halts: 'nav_halts', cases: 'nav_cases' } as const;
 
 export function TopBar({ role, onRole, view, theme, onTheme, search, onSearch, district, onDistrict }: {
   role: Role; onRole: (r: Role) => void; view: AppView;

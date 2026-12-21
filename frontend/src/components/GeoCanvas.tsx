@@ -57,7 +57,7 @@ export function ScaleBar({ bounds }: { bounds: Bounds }) {
   const [w, , e] = bounds;
   const metres = (e - w) * 111320 * p.k;
   const target = metres / 5;
-  const nice = [100, 200, 500, 1000, 2000, 5000, 10000].reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a);
+  const nice = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000].reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a);
   const px = (nice / metres) * p.w;
   return <g className="geo-scale" transform={`translate(${p.w - px - 28},${p.h - 26})`}>
     <rect x={-10} y={-24} width={px + 20} height={36} rx={6} />

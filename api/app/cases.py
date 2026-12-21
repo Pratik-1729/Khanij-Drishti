@@ -288,8 +288,9 @@ def approve_document(case_id: str, doc_id: UUID, officer: str) -> dict:
     with cursor() as cur:
         cur.execute("""UPDATE case_documents SET status='approved', approved_at=now(), approved_by=%s
                        WHERE doc_id=%s""", (officer, doc_id))
-        if doc["kind"] == "show_cause_notice":
-            cur.execute("UPDATE enforcement_cases SET status='notice_approved' WHERE case_id=%s", (case_id,))
+        # Either document (show-cause notice or halt order) approved for issue moves the case on.
+        cur.execute("UPDATE enforcement_cases SET status='notice_approved' WHERE case_id=%s AND status <> 'closed'",
+                    (case_id,))
         _audit(cur, officer, "case", case_id, f"{doc['kind']}_approved",
                {"doc_id": str(doc_id), "lang": doc["lang"], "sha256": doc["sha256"].strip(),
                 "note": "Approved for issue by a person; the system does not send it."})

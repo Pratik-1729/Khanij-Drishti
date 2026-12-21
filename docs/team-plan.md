@@ -74,10 +74,10 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [x] Drill-down from a gap to its underlying source records.
 
 ### Block C — Phase 7
-- [ ] ICCC dashboard (F1): district KPIs, risk-coloured lease map, top-risk list, leases over quota.
+- [x] ICCC dashboard (F1): district KPIs, risk-coloured lease map, top-risk list, leases over quota.
 - [ ] Per-lease 3D twin (F5): lease boundary, pit/stockpile meshes over time, quota gauge, timeline.
-- [ ] Halt approval queue and case screens; notice preview in Marathi and English.
-- [ ] Executive report layout.
+- [x] Halt approval queue and case screens; notice preview in Marathi and English.
+- [x] Executive report layout.
 
 ### Block D — Phases 8–9
 - [ ] Environmental ring layer and per-lease hectares card (F6); EC-condition checklist UI.
