@@ -28,7 +28,7 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 **Owns:** FastAPI, PostGIS, MinIO, RabbitMQ workers, schemas, reconciliation, quota engine, risk score, mock connectors, case/evidence, notice service, merges, checkpoint sign-off, demo lead.
 
 ### Block A — Phase 5
-- [ ] Extend `leases` for major minerals: mineral, lessee, validity, AOI; load synthetic Chandrapur, Gadchiroli and Nagpur leases (tagged Simulated).
+- [x] Extend `leases` for major minerals: mineral, lessee, validity, AOI; load synthetic Chandrapur, Gadchiroli and Nagpur leases (tagged Simulated). *Done: `leases` table, 9 simulated leases with planted scenarios, `GET /leases` and `GET /leases/{id}` (DATA_CONTRACT section 8).*
 - [ ] `change.detect` worker contract and job status in RabbitMQ.
 - [ ] `lease.audit` endpoint: inside vs outside-buffer change per lease, ranked.
 - [ ] Store change masks and polygons in MinIO with SHA-256 lineage.

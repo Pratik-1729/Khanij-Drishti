@@ -403,6 +403,7 @@ def worker_status():
 @app.get("/health")
 def health():
     r = one("SELECT (SELECT count(*) FROM alerts) AS alerts, (SELECT count(*) FROM permits) AS permits, "
+            "(SELECT count(*) FROM leases) AS leases, "
             "(SELECT count(*) FROM layers) AS layers, postgis_version() AS postgis")
     try:
         ensure_bucket()
@@ -411,7 +412,7 @@ def health():
     return {"status": "ok", "object_storage": "ok", "asset_bucket": MINIO_BUCKET, **r}
 
 
-@app.get("/aois", summary="The 11 AOIs as polygons, with alert counts")
+@app.get("/aois", summary="The AOIs as polygons, with alert counts")
 def aois():
     return feature_collection("""
         SELECT a.*, count(al.alert_id)::int AS alert_count,
@@ -484,6 +485,29 @@ def permit_detail(permit_id: str):
                         "WHERE permit_id = %s ORDER BY month", (permit_id,)),
         "alerts": [r["alert_id"] for r in rows("SELECT alert_id FROM alerts WHERE permit_id=%s", (permit_id,))],
     }
+
+
+@app.get("/leases", summary="Major-mineral mining lease polygons (SIMULATED)")
+def leases(aoi: Optional[str] = None, district: Optional[str] = None, mineral: Optional[str] = None,
+           scenario: Optional[str] = Query(None, description="planted scenario, e.g. outside_boundary"),
+           active_on: Optional[date] = Query(None, description="only leases valid on this date")):
+    where, params = _where({"aoi_id": aoi, "district": district, "mineral": mineral, "planted_scenario": scenario})
+    if active_on:
+        where += " AND %s BETWEEN valid_from AND valid_to"
+        params = [*params, active_on]
+    return feature_collection("SELECT * FROM leases", where, params, "ORDER BY lease_id")
+
+
+@app.get("/leases/{lease_id}", summary="One major-mineral lease with its audit buffer ring (SIMULATED)")
+def lease_detail(lease_id: str):
+    fc = feature_collection("SELECT * FROM leases", "lease_id = %s", [lease_id])
+    if not fc["features"]:
+        raise HTTPException(404, f"lease {lease_id} not found")
+    ring = one("""SELECT ST_AsGeoJSON(ST_Difference(
+                      ST_Buffer(geom::geography, audit_buffer_m)::geometry, geom), 6)::json AS geometry
+                  FROM leases WHERE lease_id = %s""", (lease_id,))
+    return {"lease": fc["features"][0], "audit_buffer": {"type": "Feature", "geometry": ring["geometry"],
+                                                       "properties": {"lease_id": lease_id, "simulated": True}}}
 
 
 @app.get("/detections", summary="Machine / boat detections as GeoJSON points")

@@ -96,11 +96,13 @@ Base URL `http://localhost:8000` (or `/api` through the web container). Full doc
 | Endpoint | Returns |
 |---|---|
 | `GET /health` | counts and PostGIS version |
-| `GET /aois` | 11 AOI polygons with `alert_count`, `penalty_inr` |
+| `GET /aois` | AOI polygons (11 data-pack AOIs + Gadchiroli and Nagpur demo AOIs) with `alert_count`, `penalty_inr` |
 | `GET /alerts?aoi=&district=&state=&status=&mineral=&outside_permit=true` | alert points, highest penalty first |
 | `GET /alerts/{alert_id}` | alert + permit polygon + e-TP summary + monthly trips + detections + evidence pack + notice files |
 | `GET /permits?aoi=&district=&mineral=` | permit polygons |
 | `GET /permits/{permit_id}` | permit + e-TP summary + monthly trips + alert ids |
+| `GET /leases?aoi=&district=&mineral=&scenario=&active_on=YYYY-MM-DD` | SIMULATED major-mineral lease polygons (section 8) |
+| `GET /leases/{lease_id}` | one lease + its audit buffer ring (`audit_buffer_m` outside the boundary) |
 | `GET /detections?aoi=&permit_id=&cls=&night=&inside_permit=` | detection points |
 | `GET /etp?permit_id=&district=&flag=night\|over_permit\|rapid_repeat` | e-TP rows |
 | `GET /layers?aoi=&kind=&overlay=true` | image list with `url`, `bounds`, `acq_date` |
@@ -117,3 +119,22 @@ Terrain endpoints accept single-band GeoTIFF elevation rasters only (100 MB maxi
 ## 7. Coming on Day 2 (Senior Developer)
 
 `POST /cases` (case file with SHA-256 evidence chain), rules results, penalty from `penalty_assumptions.json`; Day 3 `POST /cases/{id}/notice` and approve. Field lists will be added here before they are built.
+
+## 8. Major-mineral leases (SIMULATED, Phase 5)
+
+Generated in code by `api/app/leases.py` and loaded with the rest of the seed data (`python -m app.load`). Export them for QGIS or the AI Engineer with `python -m app.leases leases.geojson`. They are kept apart from `permits` so the planted cases stay known.
+
+| Field | Meaning |
+|---|---|
+| `lease_id` | e.g. `MH-CHD-ML-101` (CHD Chandrapur, GAD Gadchiroli, NGP Nagpur) |
+| `aoi_id`, `state`, `district` | owning AOI |
+| `mineral`, `mineral_class` | `coal`, `limestone`, `iron ore`, `manganese ore`; class `major` |
+| `lease_type`, `lessee` | `mining lease`; lessee names start with "Simulated" |
+| `valid_from`, `valid_to` | lease validity (dates) |
+| `area_ha` | computed in PostGIS from the geometry |
+| `audit_buffer_m` | width of the outside-boundary ring used by the lease audit (default 500 m) |
+| `planted_scenario` | expected outcome: `compliant`, `outside_boundary`, `expired`, `under_declared`, `transit_fraud`, `over_quota` |
+| `simulated` | always `true` |
+| geometry | MultiPolygon, EPSG:4326 |
+
+Boundaries sit near each AOI centre and are not traced from real mines. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded. Phase 6 adds quota, bulk density and royalty rate.

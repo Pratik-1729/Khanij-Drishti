@@ -600,6 +600,8 @@ Use API schemas with explicit units, CRS, uncertainty, source IDs and `simulated
 6. Add the lease-boundary audit (section 6.5): inside vs outside-buffer change per lease, ranked list, open case from a candidate (flow F2).
 7. Add Gadchiroli (Surjagarh) and Nagpur AOIs with the existing download scripts, and synthetic major-mineral leases for Chandrapur, Gadchiroli and Nagpur.
 
+**Progress (21 December 2026):** item 7, leases part: a seeded `leases` table holds 9 simulated major-mineral leases (3 each in Chandrapur, Gadchiroli and Nagpur) covering all six planted scenarios; two approximate-centre AOIs `MH_Surjagarh_Gadchiroli_iron` and `MH_Nagpur_manganese` were added. `GET /leases` and `GET /leases/{id}` (with the audit buffer ring) are live; schema and loader were checked against PostGIS 3. Sentinel-2 downloads for the two new AOIs are still open (AI Engineer).
+
 **Exit:** a known positive and negative RGB fixture produces predictable results; outputs are georeferenced and distinguish model confidence from legal status; at least one lease shows a flagged outside-boundary candidate that opens a case.
 
 ### Phase 6 — L2: Dispatch reconciliation and quota data
