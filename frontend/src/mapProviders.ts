@@ -8,22 +8,22 @@ export const ARCGIS_KEY_CONFIGURED = Boolean(arcgisKey);
 export const ESRI_IMAGERY_CREDIT = 'Powered by Esri · Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 export const OPEN_IMAGERY_CREDIT = 'Sentinel-2 cloudless · © EOX IT Services GmbH';
 
-/** Modern Esri streets when keyed; otherwise use open street tiles. Both drape over real 3D elevation. */
+export const CARTO_CREDIT = '© OpenStreetMap contributors © CARTO';
+
+/**
+ * Clean, low-contrast vector-style basemaps that let overlays stand out:
+ * CARTO Positron in light mode and Dark Matter in dark mode. No key needed.
+ * Note: CARTO's free basemaps are for non-commercial use with attribution;
+ * a production deployment needs a CARTO licence or a self-hosted equivalent.
+ */
 export function createThemeImageryProvider(theme: 'light' | 'dark', onError?: () => void) {
-  const useArcGisStreets = theme === 'light' && Boolean(arcgisKey);
-  const useArcGisDark = theme === 'dark' && Boolean(arcgisKey);
+  const style = theme === 'dark' ? 'dark_all' : 'light_all';
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: useArcGisStreets
-      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey!)}`
-      : useArcGisDark
-        ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey!)}`
-        : theme === 'dark'
-          ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-          : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    credit: theme === 'dark' ? 'Dark gray basemap © Esri and data providers' : useArcGisStreets ? 'Street basemap © Esri and data providers' : '© OpenStreetMap contributors',
+    url: `https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}.png`,
+    subdomains: ['a', 'b', 'c', 'd'],
+    credit: CARTO_CREDIT,
     tilingScheme: new Cesium.WebMercatorTilingScheme(),
-    // ArcGIS dark basemap has detailed Indian coverage to level 16; overzoom beyond it.
-    maximumLevel: useArcGisStreets ? 23 : theme === 'dark' ? 16 : 19,
+    maximumLevel: 20,
   });
   if (onError) provider.errorEvent.addEventListener(onError);
   return provider;
