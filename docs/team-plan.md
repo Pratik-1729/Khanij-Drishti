@@ -52,7 +52,7 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [x] API for the precomputed Sentinel-1 activity and log-ratio layers.
 
 ### Block E — Phase 10 demo subset
-- [ ] One-command start, seed data, backup/restore of the demo database.
+- [x] One-command start, seed data, backup/restore of the demo database.
 - [ ] Lead two clean rehearsals of the hackathon and DGM scripts (plan 15.6).
 - [ ] Assemble the submission pack and DGM demo package.
 

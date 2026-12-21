@@ -25,6 +25,8 @@ docker compose up --build
 
 Keep `.env` private. The MinIO S3 endpoint is not published to the host; only the API container can reach it. The API loads sample data and applies additive PostGIS migrations on first start. To reload seeded sample tables, use `scripts\reset_demo.ps1`; asset/job tables are preserved.
 
+**Demo in one command (WSL):** `./scripts/demo_up.sh` builds and starts the stack, seeds the Chandrapur change run and halt queue, smoke-checks every demo endpoint and saves executive reports to `data/demo/`. Use `--fresh` before a rehearsal to clear halts, cases and notices. `./scripts/backup_demo.sh` snapshots the database and object storage to `backups/`; `./scripts/restore_demo.sh backups/<stamp>` puts one back. The rehearsal checklist is `docs/rehearsal.md`.
+
 ## Phase 2: private source assets and persisted jobs
 
 Compose now includes a private S3-compatible MinIO service with a persistent `miniodata` volume and a development console bound to `127.0.0.1`. It uses Chainguard's publicly pullable MinIO image because the upstream Docker Hub and Quay images are no longer anonymously available; the volume initializer sets the non-root image's data-directory ownership. The API `/health` endpoint checks database and object storage readiness, and Compose waits for the API before starting the web container. The API creates the configured bucket on startup. S3 credentials stay server-side; browser uploads go through FastAPI.
