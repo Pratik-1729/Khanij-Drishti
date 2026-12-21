@@ -19,14 +19,14 @@ export default function App() {
   const [district, setDistrict] = useState(() => localStorage.getItem('kd-district') ?? '');
   const [leaseId, setLeaseId] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('kd-theme') === 'dark' ? 'dark' : 'light');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed-v2') === 'true');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('kd-sidebar-collapsed-v3') !== 'false');
 
   useEffect(() => {
     localStorage.setItem('kd-theme', theme);
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   useEffect(() => { localStorage.setItem('kd-district', district); }, [district]);
-  useEffect(() => { localStorage.setItem('kd-sidebar-collapsed-v2', String(sidebarCollapsed)); }, [sidebarCollapsed]);
+  useEffect(() => { localStorage.setItem('kd-sidebar-collapsed-v3', String(sidebarCollapsed)); }, [sidebarCollapsed]);
 
   return (
     <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`} data-theme={theme}>

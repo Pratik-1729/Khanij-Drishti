@@ -790,6 +790,11 @@ input[type="range"] { accent-color:var(--primary); }
 .app-shell.sidebar-collapsed .side-nav { width:100%; }
 .app-shell.sidebar-collapsed .side-nav button { width:48px; justify-content:center; padding:0; }
 .app-shell.sidebar-collapsed .sidebar-bottom { justify-items:center; width:100%; }
+/* Collapse toggle: a small tab on the sidebar's right edge, level with the logo, same place in both states. */
+.app-sidebar .sidebar-collapse-toggle { position:absolute; top:27px; right:-13px; z-index:12; width:26px; height:26px; min-height:26px; border-radius:50%; background:var(--card); box-shadow:0 2px 8px #14251d26; }
+.app-shell.sidebar-collapsed .sidebar-brand-row { margin-bottom:22px; }
+.app-shell.sidebar-collapsed .sidebar-brand { padding:1px 0 0; }
+.sidebar-brand-row { padding-right:4px; }
 .side-nav button.active { color:var(--primary-strong); background:var(--secondary); box-shadow:inset 3px 0 var(--primary); }
 .overview-heading .eyebrow,.overview-scope svg,.jurisdiction-icon,.help-icon,.overview-page .map-status button { color:var(--primary-strong); }
 .ui-button-outline:hover,.ui-tabs-trigger[data-state="active"] { color:var(--primary-strong); }
