@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from .config import ASSET_MAX_BYTES, ASSET_RETENTION_DAYS
 from .db import cursor, one, rows
 from .queueing import SUPPORTED_JOB_TYPES
-from .storage import get_object, put_asset, put_private_json, remove_object
+from .storage import get_object, put_asset, put_derived_object, put_private_json, remove_object
 
 
 def _token_hash(token: str) -> str:
@@ -151,7 +151,8 @@ def get_job_source_objects(job_id: UUID) -> dict[str, str]:
     return {item["role"]: item["object_key"] for item in rows(
         """SELECT ja.role, a.object_key FROM job_assets ja
            JOIN assets a USING (asset_id)
-           WHERE ja.job_id=%s AND a.deleted_at IS NULL ORDER BY ja.ordinal""", (job_id,))}
+           WHERE ja.job_id=%s AND a.deleted_at IS NULL AND ja.role NOT LIKE 'output:%%'
+           ORDER BY ja.ordinal""", (job_id,))}
 
 
 def get_job_source_metadata(job_id: UUID) -> dict[str, dict]:
@@ -162,7 +163,40 @@ def get_job_source_metadata(job_id: UUID) -> dict[str, dict]:
             for item in rows(
                 """SELECT ja.role, a.asset_id, a.original_filename, a.sha256, a.acquisition_date
                    FROM job_assets ja JOIN assets a USING (asset_id)
-                   WHERE ja.job_id=%s AND a.deleted_at IS NULL ORDER BY ja.ordinal""", (job_id,))}
+                   WHERE ja.job_id=%s AND a.deleted_at IS NULL AND ja.role NOT LIKE 'output:%%'
+                   ORDER BY ja.ordinal""", (job_id,))}
+
+
+def store_derived_asset(job_id: UUID, role: str, filename: str, payload: bytes, media_type: str,
+                        metadata: dict | None = None) -> dict:
+    """Store a job output as a private asset linked to the job (role `output:<name>`).
+
+    The asset reuses the job's capability, so the job token opens it through /assets/{id}/content.
+    Re-running the same job replaces its earlier output for that role (retries stay idempotent)."""
+    object_key = f"derived/{job_id}/{filename}"
+    sha256 = put_derived_object(object_key, payload, media_type)
+    metadata = metadata or {}
+    with cursor() as cur:
+        cur.execute("""SELECT a.asset_id FROM job_assets ja JOIN assets a USING (asset_id)
+                       WHERE ja.job_id=%s AND ja.role=%s""", (job_id, role))
+        old = cur.fetchone()
+        if old:
+            cur.execute("DELETE FROM job_assets WHERE job_id=%s AND role=%s", (job_id, role))
+            cur.execute("DELETE FROM assets WHERE asset_id=%s", (old["asset_id"],))
+        asset_id = uuid4()
+        cur.execute(
+            """INSERT INTO assets (asset_id, object_key, original_filename, media_type, asset_type, size_bytes,
+                 sha256, status, aoi_id, crs, metadata, access_token_hash, retention_expires_at)
+               SELECT %s,%s,%s,%s,'other',%s,%s,'validated',%s,%s,%s, access_token_hash,
+                      now() + (%s * interval '1 day')
+               FROM processing_jobs WHERE job_id=%s""",
+            (asset_id, object_key, filename, media_type, len(payload), sha256, metadata.get("aoi_id"),
+             metadata.get("crs"), Jsonb(metadata), ASSET_RETENTION_DAYS, job_id))
+        cur.execute("SELECT coalesce(max(ordinal), -1) + 1 AS n FROM job_assets WHERE job_id=%s", (job_id,))
+        cur.execute("INSERT INTO job_assets (job_id, asset_id, role, ordinal) VALUES (%s,%s,%s,%s)",
+                    (job_id, asset_id, role, cur.fetchone()["n"]))
+    return {"asset_id": str(asset_id), "filename": filename, "media_type": media_type,
+            "size_bytes": len(payload), "sha256": sha256, "url": f"/assets/{asset_id}/content"}
 
 
 def store_job_result(job_id: UUID, result: dict) -> None:

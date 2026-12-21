@@ -21,7 +21,7 @@ import numpy as np
 import rasterio
 from rasterio.features import rasterize, shapes
 from rasterio.io import MemoryFile
-from rasterio.warp import Resampling, reproject, transform_bounds, transform_geom
+from rasterio.warp import Resampling, calculate_default_transform, reproject, transform_bounds, transform_geom
 
 CONTRACT_VERSION = "change.detect/1"
 METHOD_NAME = "s2_dbsi_dndvi"
@@ -126,6 +126,12 @@ def _scene_report(dataset, role: str, valid: np.ndarray, meta: dict | None) -> d
 def detect_change(before_bytes: bytes, after_bytes: bytes, overrides: dict | None = None,
                   aoi_id: str | None = None, source_meta: dict | None = None) -> dict[str, Any]:
     """Run the baseline on a before/after scene pair and return a `change.detect/1` result."""
+    return detect_change_with_rasters(before_bytes, after_bytes, overrides, aoi_id, source_meta)[0]
+
+
+def detect_change_with_rasters(before_bytes: bytes, after_bytes: bytes, overrides: dict | None = None,
+                               aoi_id: str | None = None, source_meta: dict | None = None):
+    """Like detect_change, plus the rasters to store as artifacts: {name: (bytes, media_type, meta)}."""
     params = resolve_parameters(overrides)
     source_meta = source_meta or {}
     try:
@@ -212,6 +218,7 @@ def detect_change(before_bytes: bytes, after_bytes: bytes, overrides: dict | Non
     if params["reflectance_offset"] == 0:
         warnings.append("No L2A reflectance offset applied; scenes from processing baseline 04.00+ "
                         "may need reflectance_offset=-1000.")
+    rasters = render_change_rasters(changed, valid, dbsi, dndvi, crs, transform)
     return {
         "contract_version": CONTRACT_VERSION,
         "job_type": "change.detect",
@@ -232,7 +239,57 @@ def detect_change(before_bytes: bytes, after_bytes: bytes, overrides: dict | Non
         "artifacts": {},
         "warnings": warnings,
         "disclaimer": DISCLAIMER,
+    }, rasters
+
+
+def _geotiff(arrays, dtype, nodata, crs, transform, descriptions) -> bytes:
+    height, width = arrays[0].shape
+    with MemoryFile() as mem:
+        with mem.open(driver="GTiff", width=width, height=height, count=len(arrays), dtype=dtype, crs=crs,
+                      transform=transform, nodata=nodata, compress="deflate", tiled=True,
+                      blockxsize=256, blockysize=256) as ds:
+            for i, arr in enumerate(arrays, start=1):
+                ds.write(arr.astype(dtype), i)
+            ds.descriptions = descriptions
+        return mem.read()
+
+
+def render_change_rasters(changed, valid, dbsi, dndvi, crs, transform) -> dict[str, tuple[bytes, str, dict]]:
+    """The change mask and index rasters on the analysis grid, plus a WGS84 PNG overlay for the map.
+
+    change_mask.tif     uint8: 1 changed, 0 unchanged, 255 masked (cloud, shadow, no data)
+    change_indices.tif  float32 bands dBSI, dNDVI (NaN where masked)
+    change_overlay.png  RGBA in EPSG:4326, changed pixels red, the rest transparent; drape at bounds_wgs84
+    """
+    mask = np.where(valid, changed.astype(np.uint8), 255).astype(np.uint8)
+    out = {
+        "change_mask": (_geotiff([mask], "uint8", 255, crs, transform, ("change_mask",)), "image/tiff",
+                        {"crs": crs.to_string(), "values": {"1": "changed", "0": "unchanged", "255": "masked"}}),
+        "change_indices": (_geotiff([np.where(valid, dbsi, np.nan), np.where(valid, dndvi, np.nan)], "float32",
+                                    float("nan"), crs, transform, ("dBSI", "dNDVI")), "image/tiff",
+                           {"crs": crs.to_string(), "bands": ["dBSI", "dNDVI"]}),
     }
+    height, width = mask.shape
+    dst_transform, dst_w, dst_h = calculate_default_transform(
+        crs, "EPSG:4326", width, height, *rasterio.transform.array_bounds(height, width, transform))
+    wgs = np.zeros((dst_h, dst_w), dtype=np.uint8)
+    reproject(changed.astype(np.uint8), wgs, src_transform=transform, src_crs=crs, dst_transform=dst_transform,
+              dst_crs="EPSG:4326", resampling=Resampling.nearest)
+    rgba = np.zeros((4, dst_h, dst_w), dtype=np.uint8)
+    rgba[0][wgs == 1] = 230
+    rgba[1][wgs == 1] = 40
+    rgba[2][wgs == 1] = 40
+    rgba[3][wgs == 1] = 200
+    with MemoryFile() as mem:
+        with mem.open(driver="PNG", width=dst_w, height=dst_h, count=4, dtype="uint8") as ds:
+            ds.write(rgba)
+        png = mem.read()
+    west, north = dst_transform.c, dst_transform.f
+    east, south = west + dst_transform.a * dst_w, north + dst_transform.e * dst_h
+    out["change_overlay"] = (png, "image/png", {"crs": "EPSG:4326",
+                                                 "bounds_wgs84": [round(west, 6), round(south, 6),
+                                                                  round(east, 6), round(north, 6)]})
+    return out
 
 
 def validate_change_result(result: dict) -> None:
@@ -259,3 +316,6 @@ def validate_change_result(result: dict) -> None:
         need(p["review_status"] in REVIEW_STATUSES, "bad review_status")
         need(p["confidence"] is None or 0 <= p["confidence"] <= 1, "confidence must be null or 0..1")
     need(result["summary"].get("candidate_count") == len(fc["features"]), "summary.candidate_count mismatch")
+    need(isinstance(result.get("artifacts", {}), dict), "artifacts must be an object")
+    for name, art in result.get("artifacts", {}).items():
+        need({"asset_id", "sha256", "media_type", "url"} <= set(art), f"artifact {name} needs asset_id, sha256, media_type, url")

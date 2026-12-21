@@ -171,8 +171,18 @@ Both scenes are stored in MinIO with SHA-256 before the job is queued. The Rabbi
 | `grid` | analysis grid (the before scene): `crs`, `resolution_m`, `width`, `height`, `bounds_wgs84` |
 | `summary` | `valid_overlap_fraction`, `changed_pixels`, `changed_area_m2`, `candidate_count`, `candidate_area_m2` |
 | `candidates` | GeoJSON FeatureCollection of Polygons (EPSG:4326), largest first |
-| `artifacts` | reserved for MinIO change-mask references (next task) |
+| `artifacts` | stored output files, see below |
 | `warnings`, `disclaimer` | resampling, truncation, reflectance-offset notes; "not a finding" text for the UI |
+
+**Artifacts.** The worker stores three files per job privately in MinIO (`derived/<job_id>/…`), each as an asset with SHA-256, linked to the job as role `output:<name>`:
+
+| Name | File | Content |
+|---|---|---|
+| `change_mask` | `change_mask.tif` | uint8 on the analysis grid: 1 changed, 0 unchanged, 255 masked (cloud, shadow, no data) |
+| `change_indices` | `change_indices.tif` | float32 bands `dBSI`, `dNDVI` (NaN where masked) |
+| `change_overlay` | `change_overlay.png` | RGBA in EPSG:4326, changed pixels red; drape on the map at `bounds_wgs84` |
+
+Each entry has `asset_id`, `filename`, `media_type`, `size_bytes`, `sha256`, `url` (`/assets/{asset_id}/content`) and its metadata (`crs`, and `bounds_wgs84` for the overlay). Download with the **job token** as `X-Asset-Token`. The asset metadata also records lineage: job id, AOI, method and version, contract version and the SHA-256 of both source scenes. Re-running a job replaces its outputs.
 
 Candidate properties: `candidate_id` (`C0001`…), `area_m2`, `pixel_count`, `mean_dbsi`, `mean_dndvi`, `change_score` (0 to 1, ranks candidates within one job only), `confidence` (null for the baseline, 0 to 1 only from a calibrated model), `lease_id` and `inside_lease` (filled by the lease audit, null here), `review_status` (`needs_review`, `accepted`, `rejected`, `edited`), `simulated`.
 

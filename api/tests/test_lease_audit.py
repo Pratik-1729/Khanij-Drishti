@@ -104,6 +104,22 @@ class LeaseAuditPostgisTests(unittest.TestCase):
         self.assertEqual(out["flagged_count"], 1)
         json.dumps(out, default=str)
 
+    def test_derived_asset_is_linked_with_job_token_and_replaced_on_rerun(self):
+        from api.app import assets
+        from api.app.db import one
+        job_id, token = assets.create_job("change.detect", {})
+        with patch.object(assets, "put_derived_object", return_value="d" * 64):
+            first = assets.store_derived_asset(job_id, "output:change_mask", "change_mask.tif", b"x" * 10,
+                                               "image/tiff", {"crs": "EPSG:32644"})
+            second = assets.store_derived_asset(job_id, "output:change_mask", "change_mask.tif", b"y" * 12,
+                                                "image/tiff", {"crs": "EPSG:32644"})
+        self.assertNotEqual(first["asset_id"], second["asset_id"])
+        self.assertEqual(one("SELECT count(*) AS n FROM job_assets WHERE job_id=%s", (job_id,))["n"], 1)
+        record = assets.get_asset(second["asset_id"], token)  # the job token opens its outputs
+        self.assertEqual(record["size_bytes"], 12)
+        self.assertEqual(record["object_key"], f"derived/{job_id}/change_mask.tif")
+        self.assertEqual(assets.get_job_source_objects(job_id), {})
+
     def test_aoi_without_run_reports_no_pass(self):
         out = audit.lease_audit(aoi="MH_Nagpur_manganese")
         self.assertEqual({tuple(r["flags"]) for r in out["leases"]}, {("no_satellite_pass",)})

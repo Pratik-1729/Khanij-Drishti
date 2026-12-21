@@ -14,7 +14,7 @@ import pika
 
 from . import assets
 from .audit import store_change_run
-from .change import ChangeInputError, detect_change, validate_change_result
+from .change import ChangeInputError, detect_change_with_rasters, validate_change_result
 from .config import RABBITMQ_URL
 from .db import pool
 from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
@@ -235,8 +235,21 @@ def run_change_detect(envelope: JobEnvelope, parameters: dict) -> None:
     after = _read_private_object(sources["after"])
     check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 40)
-    result = detect_change(before, after, parameters.get("detector"), parameters.get("aoi_id"),
-                           assets.get_job_source_metadata(job_id))
+    sources_meta = assets.get_job_source_metadata(job_id)
+    result, rasters = detect_change_with_rasters(before, after, parameters.get("detector"),
+                                                 parameters.get("aoi_id"), sources_meta)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 70)
+    # Lineage: every derived file names the source scene hashes and the method that produced it.
+    lineage = {"job_id": envelope.job_id, "aoi_id": result["aoi_id"], "method": result["method"]["name"],
+               "method_version": result["method"]["version"], "contract_version": result["contract_version"],
+               "sources": {role: meta.get("sha256") for role, meta in sources_meta.items()}}
+    extensions = {"image/tiff": "tif", "image/png": "png"}
+    for name, (payload, media_type, meta) in rasters.items():
+        result["artifacts"][name] = {
+            **assets.store_derived_asset(job_id, f"output:{name}", f"{name}.{extensions[media_type]}", payload,
+                                         media_type, {**meta, **lineage, "aoi_id": result["aoi_id"]}),
+            **meta}
     validate_change_result(result)
     check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 85)
