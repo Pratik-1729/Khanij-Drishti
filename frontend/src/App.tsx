@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Activity, GitCompareArrows, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
+import { Activity, GitCompareArrows, Scale, LayoutDashboard, ListOrdered, Mountain, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react';
 import { TopBar, type AppView, type Role } from './components/TopBar';
 import { WorkflowStepper } from './components/WorkflowStepper';
 import { useI18n } from './i18n';
@@ -8,6 +8,7 @@ const TerrainWorkbench = lazy(() => import('./components/TerrainWorkbench').then
 const OperationsDashboard = lazy(() => import('./components/OperationsDashboard'));
 const LeaseAudit = lazy(() => import('./components/LeaseAudit'));
 const ChangeReview = lazy(() => import('./components/ChangeReview'));
+const Reconciliation = lazy(() => import('./components/Reconciliation'));
 const OFFICER = 'DMO (demo officer)';
 type Theme = 'light' | 'dark';
 
@@ -61,6 +62,9 @@ export default function App() {
           <button type="button" className={view === 'change' ? 'active' : ''} aria-label={t('nav_change_review')} title={t('nav_change_review')} aria-current={view === 'change' ? 'page' : undefined} onClick={() => setView('change')}>
             <GitCompareArrows size={18} /><span>{t('nav_change_review')}</span>
           </button>
+          <button type="button" className={view === 'recon' ? 'active' : ''} aria-label={t('nav_reconciliation')} title={t('nav_reconciliation')} aria-current={view === 'recon' ? 'page' : undefined} onClick={() => setView('recon')}>
+            <Scale size={18} /><span>{t('nav_reconciliation')}</span>
+          </button>
         </nav>
         <div className="sidebar-bottom">
           <div className="environment-chip"><span className="environment-dot" /><span>{t('sample_environment')}</span></div>
@@ -78,6 +82,7 @@ export default function App() {
             {view === 'operations' && <OperationsDashboard search={search} theme={theme} />}
             {view === 'audit' && <LeaseAudit district={district} officer={OFFICER} selected={leaseId} onSelect={setLeaseId}
               onReviewChange={(id) => { setLeaseId(id); setView('change'); }} />}
+            {view === 'recon' && <Reconciliation district={district} leaseId={leaseId} onLease={setLeaseId} />}
             {view === 'change' && <ChangeReview district={district} officer={OFFICER} leaseId={leaseId} onLease={setLeaseId} theme={theme} />}
           </Suspense>
         </div>

@@ -148,6 +148,30 @@ def reconcile(lease: dict, start: str, end: str, systems: StateSystems, audit_ro
         "sources": _ids(royalty) + measured_sources + _ids(etp) + _ids(wb) + _ids(mcdr),
     }
 
+    # Month-by-month series for the reconciliation table and chart (flow F4). Surveys are quarterly,
+    # so measured tonnes sit in the month the survey period ends. Each cell names its source record.
+    surveys_in = [] if measured and measured.get("volume_m3") is not None else systems.survey_volumes(lid, start, end)
+    by = lambda rows: {r["month"]: r for r in rows}
+    e_m, w_m, d_m, s_m = by(etp), by(wb), by(mcdr), by(surveys_in)
+    per_month_allowed = round(float(annual) / 12 if annual is not None else float(lease["approved_monthly_quota_t"]), 1)
+    monthly = []
+    for m in months:
+        sv = s_m.get(m)
+        monthly.append({
+            "month": m,
+            "measured_t": round(float(sv["volume_m3"]) * density, 1) if sv else None,
+            "measured_unc_t_1sigma": round(float(sv.get("uncertainty_m3_1sigma") or 0) * density, 1) if sv else None,
+            "dispatched_t": float(e_m[m]["dispatched_t"]) if m in e_m else None,
+            "weighed_t": float(w_m[m]["weighed_t"]) if m in w_m else None,
+            "declared_t": float(d_m[m]["production_t"]) if m in d_m else None,
+            "allowed_t": per_month_allowed,
+            "after_expiry": m in after_expiry,
+            "sources": {k: v[m].get("record_id") for k, v in
+                        (("measured", s_m), ("dispatched", e_m), ("weighed", w_m), ("declared", d_m)) if m in v},
+        })
+    records = {r["record_id"]: r for r in [*etp, *wb, *mcdr, *royalty, *surveys_in, *([ilms] if ilms else [])]
+               if r.get("record_id")}
+
     flags = [g["gap"] for g in gaps if g["flagged"]] + \
             [c["check"] for c in checks if c["status"] == "fail" and c["check"] != "quota"]
     if quota_state == "over" and "over_quota" not in flags:
@@ -168,6 +192,8 @@ def reconcile(lease: dict, start: str, end: str, systems: StateSystems, audit_ro
             "declared_t": {"value": declared_t, "sources": _ids(mcdr)},
             "allowed_t": {"value": allowed_t, "sources": [f"ILMS-{lid}"]},
         },
+        "monthly": monthly,
+        "records": records,
         "gaps": gaps,
         "quota_state": quota_state,
         "checks": checks,

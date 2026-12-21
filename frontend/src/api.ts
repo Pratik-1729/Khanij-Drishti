@@ -100,6 +100,30 @@ export interface LeaseDetail {
 }
 export interface CaseSummary { case_id: string; lease_id: string; status: string }
 
+export interface ReconMonth {
+  month: string; measured_t: number | null; measured_unc_t_1sigma: number | null; dispatched_t: number | null;
+  weighed_t: number | null; declared_t: number | null; allowed_t: number; after_expiry: boolean;
+  sources: Partial<Record<'measured' | 'dispatched' | 'weighed' | 'declared', string>>;
+}
+export interface ReconGap { gap: string; formula: string; value_t: number; pct_of_reference: number; threshold_t: number; flagged: boolean; sources: string[] }
+export interface ReconCheck { check: string; status: 'pass' | 'fail' | 'warn' | 'no_data'; detail: string; sources: string[] }
+export interface Reconciliation {
+  lease: { lease_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string; simulated: boolean };
+  period: { start: string; end: string; months: number };
+  conversion: { mineral: string; bulk_density_t_m3: number; royalty_inr_per_t: number; placeholder: boolean; note: string };
+  quantities: {
+    measured_t: { value: number; uncertainty_t_1sigma: number; volume_m3: number; bulk_density_t_m3: number; note: string; sources: string[] };
+    dispatched_t: { value: number; passes: number; night_passes: number; sources: string[] };
+    weighed_t: { value: number; sources: string[] }; declared_t: { value: number; sources: string[] }; allowed_t: { value: number; sources: string[] };
+  };
+  monthly: ReconMonth[]; records: Record<string, Record<string, unknown>>;
+  gaps: ReconGap[]; quota_state: 'within' | 'approaching' | 'over'; checks: ReconCheck[];
+  royalty: { rate_inr_per_t: number; placeholder_rate: boolean; unaccounted_t: number; overweight_t: number; undeclared_t: number;
+    royalty_at_risk_inr: number; royalty_at_risk_unc_inr_1sigma: number; royalty_due_on_dispatched_inr: number; royalty_paid_inr: number;
+    formula: string; sources: string[] };
+  flags: string[]; simulated: boolean; disclaimer: string;
+}
+
 export const leaseApi = {
   leases: (f: { district?: string; aoi?: string } = {}) => get<FeatureCollection<Polygon | MultiPolygon, LeaseProps>>('/leases', f),
   lease: (id: string) => get<LeaseDetail>(`/leases/${encodeURIComponent(id)}`),
@@ -110,5 +134,6 @@ export const leaseApi = {
   allLayers: (aoi: string) => get<Layer[]>('/layers', { aoi }),
   review: (jobId: string, candidateId: string, body: { officer: string; decision: 'accept' | 'reject' | 'reset'; note?: string }) =>
     send<{ review_status: string }>('POST', `/change-runs/${jobId}/candidates/${encodeURIComponent(candidateId)}/review`, body),
+  reconciliation: (id: string, start?: string, end?: string) => get<Reconciliation>(`/leases/${encodeURIComponent(id)}/reconciliation`, { start, end }),
   openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
 };

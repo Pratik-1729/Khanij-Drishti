@@ -21,6 +21,20 @@ def run(lease_id, start="2024-01", end="2025-12", **kw):
 
 
 class PlantedScenarioTests(unittest.TestCase):
+    def test_monthly_series_sums_to_totals_and_cites_records(self):
+        out = run("MH-GAD-ML-201")
+        self.assertEqual(len(out["monthly"]), out["period"]["months"])
+        total = sum(m["dispatched_t"] or 0 for m in out["monthly"])
+        self.assertAlmostEqual(total, out["quantities"]["dispatched_t"]["value"], delta=1)
+        measured = sum(m["measured_t"] or 0 for m in out["monthly"])
+        self.assertAlmostEqual(measured, out["quantities"]["measured_t"]["value"], delta=len(out["monthly"]))
+        for m in out["monthly"]:
+            for rid in m["sources"].values():
+                self.assertIn(rid, out["records"])
+        for g in out["gaps"]:
+            for rid in g["sources"]:
+                self.assertTrue(rid in out["records"] or rid.startswith("ILMS-"), rid)
+
     def test_compliant_leases_have_no_flags(self):
         for lid in ("MH-GAD-ML-203", "MH-NGP-ML-302"):
             out = run(lid)

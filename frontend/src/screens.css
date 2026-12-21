@@ -154,3 +154,91 @@
 .swipe-zoom button:hover { background:var(--muted); }
 .swipe-stage .geo-legend { z-index:4; }
 .swipe-pane .geo-legend { z-index:4; }
+
+/* Reconciliation (F4). Series colours validated for CVD separation in both modes;
+   light-mode contrast relief comes from direct end labels and the month table. */
+:root { --s-measured:#257de0; --s-dispatched:#f47230; --s-weighed:#00b894; --s-declared:#6a4ce2; --s-quota:#3D4A45; }
+[data-theme="dark"] { --s-measured:#338ced; --s-dispatched:#e76624; --s-weighed:#00a888; --s-declared:#9887ef; --s-quota:#C9D1CD; }
+.recon-layout { grid-template-columns:minmax(0,1fr) minmax(320px,380px); }
+.recon-main { overflow-y:auto; gap:12px; padding:12px; }
+.recon-tiles { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; }
+.recon-tile { align-items:flex-start; text-align:left; font:inherit; color:inherit; cursor:pointer; }
+.recon-tile:hover { border-color:var(--primary); }
+.recon-tile .metric-label { display:inline-flex; align-items:center; gap:6px; }
+.recon-tile.quota-over { border-color:var(--destructive); }
+.recon-tile.quota-over .metric-foot { color:var(--destructive); font-weight:700; }
+.recon-tile.quota-approaching .metric-foot { color:var(--foreground); font-weight:700; }
+.sw { display:inline-block; flex:none; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:5px; }
+.sw.s-measured { background:var(--s-measured); } .sw.s-dispatched { background:var(--s-dispatched); }
+.sw.s-weighed { background:var(--s-weighed); } .sw.s-declared { background:var(--s-declared); }
+.sw.s-quota { height:0; border-top:2px dashed var(--s-quota); background:none; }
+.sw.s-band { height:9px; background:color-mix(in srgb,var(--s-measured) 18%,transparent); }
+.chart-card, .table-card { border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+.recon-chart { position:relative; padding:6px 10px 4px; }
+.chart-legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin:2px 0 6px; padding:0; list-style:none; color:var(--muted-foreground); font-size:11px; }
+.chart-legend li { display:inline-flex; align-items:center; }
+.recon-chart svg { display:block; overflow:visible; }
+.recon-chart .grid line { stroke:var(--border); stroke-width:1; }
+.recon-chart .grid text, .recon-chart .axis-x { fill:var(--muted-foreground); font-size:10.5px; font-variant-numeric:tabular-nums; }
+.recon-chart .ln { fill:none; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.recon-chart .ln.s-measured { stroke:var(--s-measured); stroke-width:2.5; }
+.recon-chart .ln.s-dispatched { stroke:var(--s-dispatched); } .recon-chart .ln.s-weighed { stroke:var(--s-weighed); }
+.recon-chart .ln.s-declared { stroke:var(--s-declared); }
+.recon-chart .ln.s-quota { stroke:var(--s-quota); stroke-dasharray:6 5; stroke-width:1.5; }
+.recon-chart .s-band-area { fill:color-mix(in srgb,var(--s-measured) 16%,transparent); }
+.recon-chart .end-label { fill:var(--foreground); font-size:11px; font-weight:600; }
+.recon-chart .expiry-zone rect { fill:color-mix(in srgb,var(--destructive) 7%,transparent); }
+.recon-chart .expiry-zone text { fill:var(--destructive); font-size:10.5px; font-weight:700; }
+.recon-chart .crosshair line { stroke:var(--muted-foreground); stroke-width:1; stroke-dasharray:3 3; }
+.recon-chart .dot { stroke:var(--card); stroke-width:2; }
+.recon-chart .dot.s-measured { fill:var(--s-measured); } .recon-chart .dot.s-dispatched { fill:var(--s-dispatched); }
+.recon-chart .dot.s-weighed { fill:var(--s-weighed); } .recon-chart .dot.s-declared { fill:var(--s-declared); }
+.recon-chart .hit { fill:transparent; cursor:crosshair; }
+.chart-tip { position:absolute; z-index:5; display:flex; flex-direction:column; gap:3px; min-width:200px; padding:9px 11px; border:1px solid var(--border); border-radius:10px; background:var(--card); box-shadow:0 8px 24px #14251d22; font-size:11px; pointer-events:none; }
+.chart-tip .tip-head { color:var(--muted-foreground); font-size:10px; text-transform:uppercase; letter-spacing:.04em; }
+.chart-tip span { display:flex; align-items:center; }
+.chart-tip b { margin-left:auto; padding-left:12px; font-variant-numeric:tabular-nums; }
+.table-scroll { max-height:340px; overflow:auto; }
+.recon-table { width:100%; border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; }
+.recon-table th, .recon-table td { padding:6px 10px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
+.recon-table thead th { position:sticky; top:0; z-index:1; background:var(--card); color:var(--muted-foreground); font-size:10.5px; font-weight:700; }
+.recon-table tbody th { text-align:left; font-weight:650; }
+.recon-table tr.after-expiry { background:color-mix(in srgb,var(--destructive) 6%,transparent); }
+.tag-expired { display:inline-flex; align-items:center; gap:3px; margin-left:7px; color:var(--destructive); font-size:10px; font-weight:700; }
+.cell-link { padding:2px 4px; border:0; border-radius:5px; color:inherit; background:transparent; font:inherit; text-decoration:underline dotted; text-underline-offset:3px; cursor:pointer; }
+.cell-link:hover { background:var(--muted); }
+.cell-link small { color:var(--muted-foreground); }
+.period-chip { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border:1px solid var(--border); border-radius:999px; font-size:11px; }
+.recon-side { gap:10px; }
+.royalty-card { display:flex; flex-direction:column; gap:6px; padding:13px; border:1px solid var(--border); border-radius:12px; background:var(--glass-fill-soft, var(--surface)); }
+.royalty-head { display:flex; align-items:center; justify-content:space-between; }
+.royalty-value { font-size:28px; font-weight:800; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.royalty-terms { display:grid; gap:4px; margin:4px 0 0; font-size:11.5px; }
+.royalty-terms div { display:flex; justify-content:space-between; gap:8px; }
+.royalty-terms dt { color:var(--muted-foreground); } .royalty-terms dd { margin:0; font-weight:650; }
+.tag.placeholder { margin-left:4px; padding:1px 6px; border:1px dashed var(--warning); border-radius:999px; color:var(--foreground); font-size:9px; font-style:normal; font-weight:700; text-transform:uppercase; }
+.small { font-size:10.5px; line-height:1.4; }
+.gap-list, .check-list, .record-list { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+.gap-row, .check-row { display:flex; flex-direction:column; gap:3px; width:100%; padding:9px 10px; border:1px solid var(--border); border-radius:10px; color:inherit; background:transparent; text-align:left; font:inherit; font-size:11.5px; cursor:pointer; }
+.gap-row:hover, .check-row:hover:not(:disabled) { border-color:var(--primary); }
+.gap-row.flagged { border-left:3px solid var(--destructive); }
+.gap-top { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.gap-nums { font-variant-numeric:tabular-nums; }
+.check-row:disabled { cursor:default; }
+.check-status { display:inline-flex; align-items:center; gap:4px; font-size:10px; font-weight:700; text-transform:uppercase; }
+.check-row.pass .check-status { color:var(--success); } .check-row.fail .check-status { color:var(--destructive); }
+.check-row.warn .check-status { color:var(--warning); } .check-row.no_data .check-status { color:var(--muted-foreground); }
+.drill { display:flex; flex-direction:column; gap:10px; min-height:0; }
+.drill-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+.drill-head h2 { margin:2px 0; font-size:15px; }
+.record { padding:9px 10px; border:1px solid var(--border); border-radius:10px; font-size:11px; }
+.record-id { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.record-id code { font-size:11px; font-weight:700; }
+.record dl { display:grid; gap:3px; margin:0; }
+.record dl div { display:flex; justify-content:space-between; gap:10px; }
+.record dt { color:var(--muted-foreground); } .record dd { margin:0; text-align:right; word-break:break-word; }
+@media (max-width:1280px) { .recon-tiles { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:1100px) { .recon-layout { grid-template-columns:1fr; } }
+.recon-main > * { flex:none; }
+.recon-table .cell-link { min-height:0; }
+.recon-table th, .recon-table td { height:auto; }

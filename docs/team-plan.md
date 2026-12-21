@@ -69,9 +69,9 @@ Dates are set once the DGM Nagpur demo date is agreed. Each block ends at a 19:0
 - [x] Lease audit ranked list screen (flow F2).
 
 ### Block B — Phase 6
-- [ ] Lease reconciliation table and chart: measured vs e-TP vs weighbridge vs MCDR vs quota (flow F4).
-- [ ] Royalty-at-risk card with uncertainty and a Simulated tag.
-- [ ] Drill-down from a gap to its underlying source records.
+- [x] Lease reconciliation table and chart: measured vs e-TP vs weighbridge vs MCDR vs quota (flow F4).
+- [x] Royalty-at-risk card with uncertainty and a Simulated tag.
+- [x] Drill-down from a gap to its underlying source records.
 
 ### Block C — Phase 7
 - [ ] ICCC dashboard (F1): district KPIs, risk-coloured lease map, top-risk list, leases over quota.
