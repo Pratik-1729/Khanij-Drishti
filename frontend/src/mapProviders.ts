@@ -8,22 +8,21 @@ export const ARCGIS_KEY_CONFIGURED = Boolean(arcgisKey);
 export const ESRI_IMAGERY_CREDIT = 'Powered by Esri · Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 export const OPEN_IMAGERY_CREDIT = 'Sentinel-2 cloudless · © EOX IT Services GmbH';
 
-export const CARTO_CREDIT = '© OpenStreetMap contributors © CARTO';
-
 /**
- * Clean, low-contrast vector-style basemaps that let overlays stand out:
- * CARTO Positron in light mode and Dark Matter in dark mode. No key needed.
- * Note: CARTO's free basemaps are for non-commercial use with attribution;
- * a production deployment needs a CARTO licence or a self-hosted equivalent.
+ * Clean, low-contrast canvas basemaps that let overlays stand out: Esri Light Gray Canvas in light
+ * mode and Dark Gray Canvas in dark mode. Uses the keyed ArcGIS basemap service when
+ * VITE_ARCGIS_API_KEY is set, otherwise the public ArcGIS Online tile service (no key).
  */
 export function createThemeImageryProvider(theme: 'light' | 'dark', onError?: () => void) {
-  const style = theme === 'dark' ? 'dark_all' : 'light_all';
+  const service = theme === 'dark' ? 'Canvas/World_Dark_Gray_Base' : 'Canvas/World_Light_Gray_Base';
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: `https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}.png`,
-    subdomains: ['a', 'b', 'c', 'd'],
-    credit: CARTO_CREDIT,
+    url: arcgisKey
+      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/${service}/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey)}`
+      : `https://services.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`,
+    credit: `${theme === 'dark' ? 'Dark' : 'Light'} gray canvas © Esri, HERE, Garmin, © OpenStreetMap contributors`,
     tilingScheme: new Cesium.WebMercatorTilingScheme(),
-    maximumLevel: 20,
+    // Canvas basemaps have detailed Indian coverage to level 16; Cesium overzooms beyond it.
+    maximumLevel: 16,
   });
   if (onError) provider.errorEvent.addEventListener(onError);
   return provider;
