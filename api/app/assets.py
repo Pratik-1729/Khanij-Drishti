@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from .config import ASSET_MAX_BYTES, ASSET_RETENTION_DAYS
 from .db import cursor, one, rows
+from .queueing import SUPPORTED_JOB_TYPES
 from .storage import get_object, put_asset, put_private_json, remove_object
 
 
@@ -95,7 +96,7 @@ def reset_failed_job_for_retry(job_id: UUID, token: str | None) -> str | None:
             raise PermissionError("A valid job access token is required.")
         if record["status"] != "failed":
             raise ValueError(f"Only failed jobs can be retried (current status: {record['status']}).")
-        if record["job_type"] not in {"demo.noop", "terrain.compare", "terrain.mesh"}:
+        if record["job_type"] not in SUPPORTED_JOB_TYPES:
             raise ValueError("This job type does not support worker retry.")
         cur.execute(
             """UPDATE processing_jobs SET status='queued', progress=5, attempt_count=0,
