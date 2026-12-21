@@ -81,7 +81,9 @@ def reconcile(lease: dict, start: str, end: str, systems: StateSystems, audit_ro
     measured_t = round(volume * density, 1)
     measured_sigma_t = round(sigma * density, 1)
     dispatched_t, weighed_t, declared_t = _sum(etp, "dispatched_t"), _sum(wb, "weighed_t"), _sum(mcdr, "production_t")
-    allowed_t = round(float(lease["approved_monthly_quota_t"]) * len(months), 1)
+    annual = lease.get("approved_annual_quota_t")
+    allowed_t = round(float(annual) * len(months) / 12 if annual is not None
+                      else float(lease["approved_monthly_quota_t"]) * len(months), 1)
 
     gaps = [
         _gap("unaccounted_removal", "measured - dispatched", measured_t, dispatched_t, max(dispatched_t, 1.0),
