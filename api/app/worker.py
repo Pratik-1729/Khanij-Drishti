@@ -1,4 +1,4 @@
-"""RabbitMQ worker for validation and the Phase 3 no-op queue demonstration."""
+"""RabbitMQ worker: demo, terrain mesh/compare, change.detect, permits.verify and lease.volume jobs."""
 from __future__ import annotations
 
 import logging
@@ -13,7 +13,10 @@ from uuid import UUID
 import pika
 
 from . import assets
+from .audit import store_change_run
+from .change import ChangeInputError, detect_change_with_rasters, validate_change_result
 from .config import RABBITMQ_URL
+from .reconcile import LeaseNotFound, verify_lease
 from .db import pool
 from .queueing import DEAD_EXCHANGE, JobEnvelope, MAIN_QUEUE, declare_topology, publish_envelope
 from .storage import get_object
@@ -221,6 +224,89 @@ def run_terrain_compare(envelope: JobEnvelope, parameters: dict) -> None:
                 "message_id": envelope.message_id})
 
 
+def run_change_detect(envelope: JobEnvelope, parameters: dict) -> None:
+    """change.detect/1: before/after Sentinel-2 scenes from MinIO -> candidate change polygons."""
+    job_id = UUID(envelope.job_id)
+    sources = assets.get_job_source_objects(job_id)
+    if not {"before", "after"}.issubset(sources):
+        raise ChangeInputError("The job is missing one or both persisted source scenes.")
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 20, "validating")
+    before = _read_private_object(sources["before"])
+    after = _read_private_object(sources["after"])
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 40)
+    sources_meta = assets.get_job_source_metadata(job_id)
+    result, rasters = detect_change_with_rasters(before, after, parameters.get("detector"),
+                                                 parameters.get("aoi_id"), sources_meta)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 70)
+    # Lineage: every derived file names the source scene hashes and the method that produced it.
+    lineage = {"job_id": envelope.job_id, "aoi_id": result["aoi_id"], "method": result["method"]["name"],
+               "method_version": result["method"]["version"], "contract_version": result["contract_version"],
+               "sources": {role: meta.get("sha256") for role, meta in sources_meta.items()}}
+    extensions = {"image/tiff": "tif", "image/png": "png"}
+    for name, (payload, media_type, meta) in rasters.items():
+        result["artifacts"][name] = {
+            **assets.store_derived_asset(job_id, f"output:{name}", f"{name}.{extensions[media_type]}", payload,
+                                         media_type, {**meta, **lineage, "aoi_id": result["aoi_id"]}),
+            **meta}
+    validate_change_result(result)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    store_change_run(job_id, result)
+    check_cancelled(envelope.job_id)
+    assets.update_job_asset_status(job_id, "validated")
+    assets.finish_job(job_id, "complete", 100, {
+        "contract_version": result["contract_version"], "aoi_id": result["aoi_id"],
+        "method": {k: result["method"][k] for k in ("name", "version")},
+        **result["summary"], "warnings": result["warnings"], "result_available": True,
+    })
+    logger.info("Change detection completed", extra={"job_id": envelope.job_id,
+                "message_id": envelope.message_id})
+
+
+def run_permits_verify(envelope: JobEnvelope, parameters: dict) -> None:
+    """permits.verify/1: reconcile one lease against e-TP, weighbridge, MCDR, quota and surveys."""
+    job_id = UUID(envelope.job_id)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 30, "processing")
+    result = verify_lease(parameters["lease_id"], parameters["start"], parameters["end"], parameters.get("measured"))
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    assets.finish_job(job_id, "complete", 100, {
+        "contract_version": result["contract_version"], "lease_id": result["lease"]["lease_id"],
+        "period": result["period"], "flags": result["flags"], "quota_state": result["quota_state"],
+        "royalty_at_risk_inr": result["royalty"]["royalty_at_risk_inr"], "result_available": True,
+    })
+    logger.info("Permit verification completed", extra={"job_id": envelope.job_id})
+
+
+def run_lease_volume(envelope: JobEnvelope, parameters: dict) -> None:
+    """lease.volume/1: cut and fill inside a lease and its audit ring from two DEMs (stored or survey)."""
+    from . import lease_volume
+    job_id = UUID(envelope.job_id)
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 20, "processing")
+    lease, ring = lease_volume.lease_with_ring(parameters["lease_id"])
+    try:
+        result = lease_volume.lease_volume(lease, ring, parameters["before"], parameters["after"],
+                                           parameters.get("min_change_m"))
+    except lease_volume.VolumeError as exc:
+        raise TerrainInputError(str(exc)) from exc
+    check_cancelled(envelope.job_id)
+    update_progress(envelope.job_id, 85)
+    assets.store_job_result(job_id, result)
+    assets.finish_job(job_id, "complete", 100, {
+        "volume_version": result["volume_version"], "lease_id": result["lease_id"],
+        "lease_cut_m3": result["zones"]["lease"]["cut_m3"], "ring_cut_m3": result["zones"]["ring"]["cut_m3"],
+        "result_available": True,
+    })
+    logger.info("Lease volume completed", extra={"job_id": envelope.job_id})
+
+
 def run_demo_job(envelope: JobEnvelope, attempt: int, parameters: dict) -> None:
     if envelope.job_type != "demo.noop":
         raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
@@ -306,6 +392,12 @@ def on_message(channel, method, properties, body: bytes) -> None:
             run_terrain_compare(envelope, parameters)
         elif envelope.job_type == "terrain.mesh":
             run_terrain_mesh(envelope)
+        elif envelope.job_type == "change.detect":
+            run_change_detect(envelope, parameters)
+        elif envelope.job_type == "permits.verify":
+            run_permits_verify(envelope, parameters)
+        elif envelope.job_type == "lease.volume":
+            run_lease_volume(envelope, parameters)
         else:
             raise ValueError(f"Unsupported worker job type: {envelope.job_type}")
         channel.basic_ack(delivery_tag=method.delivery_tag)
@@ -313,10 +405,12 @@ def on_message(channel, method, properties, body: bytes) -> None:
         assets.finish_job(UUID(envelope.job_id), "cancelled", 100, {"message": "Cancelled by requester."},
                           "job_cancelled", str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
-    except TerrainInputError as exc:
-        logger.info("Terrain input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
+    except (TerrainInputError, ChangeInputError, LeaseNotFound) as exc:
+        logger.info("Job input rejected", extra={"job_id": envelope.job_id, "reason": str(exc)})
         assets.update_job_asset_status(UUID(envelope.job_id), "rejected")
-        error_code = "invalid_geotiff_pair" if envelope.job_type == "terrain.compare" else "invalid_geotiff"
+        error_code = {"terrain.compare": "invalid_geotiff_pair", "change.detect": "invalid_scene_pair",
+                      "permits.verify": "lease_not_found", "lease.volume": "invalid_dem_pair"}.get(
+            envelope.job_type, "invalid_geotiff")
         assets.finish_job(UUID(envelope.job_id), "rejected", 100, {}, error_code, str(exc))
         channel.basic_ack(delivery_tag=method.delivery_tag)
     except Exception as exc:

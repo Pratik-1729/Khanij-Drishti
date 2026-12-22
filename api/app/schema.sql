@@ -2,7 +2,7 @@
 -- Persistent asset/job tables are managed by additive SQL migrations under app/migrations/.
 CREATE EXTENSION IF NOT EXISTS postgis;
 
-DROP TABLE IF EXISTS cases, layers, block_monthly, mss_triggers, etp, detections, alerts, permits, aois CASCADE;
+DROP TABLE IF EXISTS cases, layers, block_monthly, mss_triggers, etp, detections, alerts, leases, permits, aois CASCADE;
 
 CREATE TABLE aois (
   aoi_id     text PRIMARY KEY,
@@ -27,6 +27,31 @@ CREATE TABLE permits (
   drone_survey_baseline  date,
   simulated              boolean NOT NULL DEFAULT true,
   geom                   geometry(MultiPolygon, 4326) NOT NULL
+);
+
+-- SIMULATED major-mineral mining leases for the DGM Nagpur demo (app/leases.py). Kept apart from
+-- `permits` (the original sand ghats and mining-lease sample) so the planted audit cases stay known.
+-- Bulk density and royalty rate come from app/minerals.py (placeholders) by mineral.
+CREATE TABLE leases (
+  lease_id          text PRIMARY KEY,
+  aoi_id            text NOT NULL REFERENCES aois,
+  state             text,
+  district          text,
+  mineral           text NOT NULL,
+  mineral_class     text NOT NULL DEFAULT 'major',
+  lease_type        text NOT NULL DEFAULT 'mining lease',
+  lessee            text,
+  valid_from        date NOT NULL,
+  valid_to          date NOT NULL,
+  area_ha           numeric NOT NULL,
+  audit_buffer_m    integer NOT NULL DEFAULT 500,
+  approved_annual_quota_t   numeric,   -- approved mining-plan quota (SIMULATED)
+  approved_monthly_quota_t  numeric,
+  planted_scenario  text,
+  simulated         boolean NOT NULL DEFAULT true,
+  geom              geometry(MultiPolygon, 4326) NOT NULL,
+  CHECK (valid_to >= valid_from),
+  CHECK (ST_IsValid(geom))
 );
 
 CREATE TABLE alerts (
@@ -133,6 +158,8 @@ CREATE TABLE cases (
 );
 
 CREATE INDEX ON permits USING gist (geom);
+CREATE INDEX ON leases USING gist (geom);
+CREATE INDEX ON leases (aoi_id);
 CREATE INDEX ON alerts USING gist (geom);
 CREATE INDEX ON detections USING gist (geom);
 CREATE INDEX ON detections (permit_id);

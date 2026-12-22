@@ -1,4 +1,9 @@
-"""The 11 Areas of Interest. Mirrors scripts/aoi_config.py in the data pack (centre +/- 0.06 deg)."""
+"""Areas of Interest (centre +/- 0.06 deg).
+
+The first 11 mirror scripts/aoi_config.py in the data pack. The two DGM Nagpur demo AOIs at the end
+(Gadchiroli iron ore, Nagpur manganese) were added in Phase 5; their centres are approximate and their
+Sentinel-2 scenes still have to be downloaded with the data-pack scripts using the same AOI ids.
+"""
 
 AOIS = {
     "MH_Wainganga_Bhandara_sand": dict(state="Maharashtra", district="Bhandara", commodity="river sand", center=(79.650, 21.170)),
@@ -12,6 +17,9 @@ AOIS = {
     "GA_Bicholim_iron":           dict(state="Goa", district="North Goa", commodity="iron ore", center=(74.000, 15.600)),
     "MP_Chambal_Morena_sand":     dict(state="Madhya Pradesh / Rajasthan", district="Morena / Dholpur", commodity="river sand (Chambal)", center=(77.900, 26.680)),
     "BR_Son_Koilwar_sand":        dict(state="Bihar", district="Bhojpur / Patna", commodity="river sand (Son)", center=(84.800, 25.560)),
+    # DGM Nagpur district demo (Phase 5). Approximate centres: verify against imagery before analysis.
+    "MH_Surjagarh_Gadchiroli_iron": dict(state="Maharashtra", district="Gadchiroli", commodity="iron ore", center=(80.370, 19.700)),
+    "MH_Nagpur_manganese":        dict(state="Maharashtra", district="Nagpur", commodity="manganese ore", center=(79.270, 21.410)),
 }
 HALF = 0.06
 

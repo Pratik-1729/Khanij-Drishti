@@ -111,6 +111,19 @@ def put_private_json(object_key: str, payload: bytes) -> None:
         raise ObjectStoreError("Could not store the derived terrain result.") from exc
 
 
+def put_derived_object(object_key: str, payload: bytes, content_type: str) -> str:
+    """Store a generated file (mask, index raster, overlay) privately; returns its SHA-256."""
+    digest = hashlib.sha256(payload).hexdigest()
+    try:
+        minio_client().put_object(
+            MINIO_BUCKET, object_key, io.BytesIO(payload), length=len(payload), content_type=content_type,
+            metadata={"sha256": digest, "private": "true"},
+        )
+    except Exception as exc:
+        raise ObjectStoreError("Could not store the derived file.") from exc
+    return digest
+
+
 def get_object(object_key: str):
     return minio_client().get_object(MINIO_BUCKET, object_key)
 

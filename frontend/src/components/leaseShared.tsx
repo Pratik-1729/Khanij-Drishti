@@ -1,0 +1,39 @@
+import { AlertTriangle, CheckCircle2, CircleDot, Clock3, Leaf, Scale, XCircle } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { useI18n } from '../i18n';
+
+export const ha = (m2: number | null | undefined) => m2 == null ? '–' : (m2 / 10000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
+
+type FlagKey = 'outside_boundary_candidate' | 'inside_lease_activity' | 'activity_after_lease_expiry' | 'no_change' | 'no_satellite_pass';
+const FLAG_ICON: Record<FlagKey, ReactNode> = {
+  outside_boundary_candidate: <AlertTriangle size={13} />, inside_lease_activity: <CircleDot size={13} />,
+  activity_after_lease_expiry: <Clock3 size={13} />, no_change: <CheckCircle2 size={13} />, no_satellite_pass: <Leaf size={13} />,
+};
+const FLAG_TONE: Record<FlagKey, string> = {
+  outside_boundary_candidate: 'critical', inside_lease_activity: 'info', activity_after_lease_expiry: 'critical',
+  no_change: 'ok', no_satellite_pass: 'neutral',
+};
+
+/** A flag is always an icon plus words, never colour alone. */
+export function FlagChip({ flag }: { flag: string }) {
+  const { t } = useI18n();
+  const key = flag as FlagKey;
+  return <span className={`flag-chip ${FLAG_TONE[key] ?? 'neutral'}`}>{FLAG_ICON[key] ?? <Scale size={13} />}
+    {t(`flag_${flag}` as never) || flag.replace(/_/g, ' ')}</span>;
+}
+
+export function ReviewState({ status }: { status: string }) {
+  const { t } = useI18n();
+  const icon = status === 'accepted' ? <CheckCircle2 size={13} /> : status === 'rejected' ? <XCircle size={13} /> : <Clock3 size={13} />;
+  return <span className={`review-state ${status}`}>{icon}{t(`review_${status}` as never) || status}</span>;
+}
+
+export function RiskBadge({ score, level }: { score: number; level: string }) {
+  const { t } = useI18n();
+  return <span className={`risk-badge ${level}`} title={t('risk_score')}><strong>{Math.round(score)}</strong>{t(`risk_${level}` as never)}</span>;
+}
+
+export function SimTag() {
+  const { t } = useI18n();
+  return <em className="tag sim">{t('simulated')}</em>;
+}

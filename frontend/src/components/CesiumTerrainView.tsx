@@ -36,6 +36,34 @@ interface Props {
   onModeChange: (mode: SurfaceMode) => void;
   onBasemapChange: (base: BaseLayer) => void;
   onMapError: (message: string) => void;
+  /** Boundaries drawn on the surface (lease, audit ring). Rings are [lon, lat] lists. */
+  outlines?: TerrainOutline[];
+}
+
+export interface TerrainOutline { id: string; rings: [number, number][][]; color: string; dashed?: boolean }
+
+/** Densify a ring and lift each vertex onto the displayed mesh so outlines stay visible above it. */
+function outlinePositions(ring: [number, number][], analysis: TerrainAnalysis | null, mode: SurfaceMode, exaggeration: number) {
+  const pts: [number, number][] = [];
+  for (let i = 0; i < ring.length - 1; i += 1) {
+    const [a, b] = [ring[i], ring[i + 1]];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.0002));
+    for (let k = 0; k < steps; k += 1) pts.push([a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps]);
+  }
+  pts.push(ring[ring.length - 1]);
+  if (!analysis) return { clamp: true, positions: pts.map(([x, y]) => Cesium.Cartesian3.fromDegrees(x, y)) };
+  const { grid } = analysis;
+  const { source, min } = elevationSamples(analysis, mode === 'before' ? 'before' : 'after');
+  const c = grid.coordinates;
+  const lon0 = c[0][0][0], lon1 = c[0][grid.width - 1][0], lat0 = c[0][0][1], lat1 = c[grid.height - 1][0][1];
+  const positions = pts.map(([x, y]) => {
+    const col = Math.round((x - lon0) / (lon1 - lon0) * (grid.width - 1));
+    const row = Math.round((y - lat0) / (lat1 - lat0) * (grid.height - 1));
+    const z = source[row]?.[col];
+    const h = z === null || z === undefined || !Number.isFinite(z) ? min : z;
+    return Cesium.Cartesian3.fromDegrees(x, y, min + (h - min) * exaggeration + 4);
+  });
+  return { clamp: false, positions };
 }
 
 const CUT = ['#e5cf55', '#eda844', '#e7763d', '#c83d37'];
@@ -204,7 +232,7 @@ function imageryProvider(base: BaseLayer, theme: MapTheme, onError: () => void) 
     : createThemeImageryProvider(theme, onError);
 }
 
-export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, hasPair, focusCoordinate,
+export function CesiumTerrainView({ outlines, analysis, mode, exaggeration, opacity, baseLayer, theme, showDem, isDemo, hasPair, focusCoordinate,
   candidateRegions, filteredRegions, matchingRegionCount, minRegionAreaHa, minRegionExcessDepth,
   onMinRegionAreaChange, onMinRegionDepthChange, onFocusRegion, onModeChange, onBasemapChange, onMapError }: Props) {
   const { t } = useI18n();
@@ -460,6 +488,26 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
     });
   }, [analysis]);
 
+  const outlineRefs = useRef<Cesium.Entity[]>([]);
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed()) return;
+    outlineRefs.current.forEach((e) => viewer.entities.remove(e));
+    outlineRefs.current = [];
+    for (const o of outlines ?? []) {
+      const color = Cesium.Color.fromCssColorString(o.color);
+      o.rings.forEach((ring, i) => {
+        if (ring.length < 2) return;
+        const { clamp, positions } = outlinePositions(ring, showDem ? analysis : null, mode, exaggeration);
+        const material = o.dashed ? new Cesium.PolylineDashMaterialProperty({ color, dashLength: 14 }) : new Cesium.ColorMaterialProperty(color);
+        outlineRefs.current.push(viewer.entities.add({ id: `outline:${o.id}#${i}`, polyline: {
+          positions, width: 3, clampToGround: clamp, arcType: clamp ? Cesium.ArcType.GEODESIC : Cesium.ArcType.NONE, material,
+          ...(clamp ? {} : { depthFailMaterial: new Cesium.ColorMaterialProperty(color.withAlpha(0.45)) }) } }));
+      });
+    }
+    viewer.scene.requestRender();
+  }, [outlines, analysis, mode, exaggeration, showDem]);
+
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed() || !focusCoordinate) return;
@@ -539,7 +587,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
       <div className="terrain-map-toolbar" role="toolbar" aria-label="Terrain map tools">
         <Popover.Root open={openTool === 'map'} onOpenChange={(open) => setOpenTool(open ? 'map' : null)}>
           <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label={t('basemap')} title={t('basemap')}><Layers3 size={15} /></Button></Popover.Trigger>
-          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="left" align="start" sideOffset={10}>
             <div className="terrain-popover-heading">{t('basemap')}</div>
             <div className="terrain-popover-actions" role="group" aria-label={t('basemap')}>
               <Button variant={baseLayer === 'theme' ? 'primary' : 'outline'} aria-pressed={baseLayer === 'theme'} onClick={() => onBasemapChange('theme')}>{t('basemap_streets')}</Button>
@@ -550,7 +598,7 @@ export function CesiumTerrainView({ analysis, mode, exaggeration, opacity, baseL
         </Popover.Root>
         <Popover.Root open={openTool === 'view'} onOpenChange={(open) => setOpenTool(open ? 'view' : null)}>
           <Popover.Trigger asChild><Button className="terrain-tool-button" variant="outline" aria-label="View controls" title="View controls"><Compass size={15} /></Button></Popover.Trigger>
-          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="right" align="start" sideOffset={10}>
+          <Popover.Portal><Popover.Content className="terrain-tool-popover" side="left" align="start" sideOffset={10}>
             <div className="terrain-popover-heading">View controls</div>
             <div className="pitch-switch"><Button variant="outline" onClick={() => setPitch(-90)}>{t('top_view')}</Button><Button variant="outline" onClick={() => setPitch(-37)}>{t('three_d_view')}</Button></div>
           </Popover.Content></Popover.Portal>

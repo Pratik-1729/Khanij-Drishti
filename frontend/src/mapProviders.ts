@@ -8,22 +8,21 @@ export const ARCGIS_KEY_CONFIGURED = Boolean(arcgisKey);
 export const ESRI_IMAGERY_CREDIT = 'Powered by Esri · Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 export const OPEN_IMAGERY_CREDIT = 'Sentinel-2 cloudless · © EOX IT Services GmbH';
 
-/** Modern Esri streets when keyed; otherwise use open street tiles. Both drape over real 3D elevation. */
+/**
+ * Clean, low-contrast canvas basemaps that let overlays stand out: Esri Light Gray Canvas in light
+ * mode and Dark Gray Canvas in dark mode. Uses the keyed ArcGIS basemap service when
+ * VITE_ARCGIS_API_KEY is set, otherwise the public ArcGIS Online tile service (no key).
+ */
 export function createThemeImageryProvider(theme: 'light' | 'dark', onError?: () => void) {
-  const useArcGisStreets = theme === 'light' && Boolean(arcgisKey);
-  const useArcGisDark = theme === 'dark' && Boolean(arcgisKey);
+  const service = theme === 'dark' ? 'Canvas/World_Dark_Gray_Base' : 'Canvas/World_Light_Gray_Base';
   const provider = new Cesium.UrlTemplateImageryProvider({
-    url: useArcGisStreets
-      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey!)}`
-      : useArcGisDark
-        ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey!)}`
-        : theme === 'dark'
-          ? 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-          : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    credit: theme === 'dark' ? 'Dark gray basemap © Esri and data providers' : useArcGisStreets ? 'Street basemap © Esri and data providers' : '© OpenStreetMap contributors',
+    url: arcgisKey
+      ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/${service}/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(arcgisKey)}`
+      : `https://services.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`,
+    credit: `${theme === 'dark' ? 'Dark' : 'Light'} gray canvas © Esri, HERE, Garmin, © OpenStreetMap contributors`,
     tilingScheme: new Cesium.WebMercatorTilingScheme(),
-    // ArcGIS dark basemap has detailed Indian coverage to level 16; overzoom beyond it.
-    maximumLevel: useArcGisStreets ? 23 : theme === 'dark' ? 16 : 19,
+    // Canvas basemaps have detailed Indian coverage to level 16; Cesium overzooms beyond it.
+    maximumLevel: 16,
   });
   if (onError) provider.errorEvent.addEventListener(onError);
   return provider;

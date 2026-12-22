@@ -1,7 +1,18 @@
 // Thin typed client for the KhanijDrishti API (see DATA_CONTRACT.md section 6).
-import type { FeatureCollection, Point, Polygon, MultiPolygon } from 'geojson';
+import type { TerrainAnalysis } from './components/terrainTypes';
+import type { Feature, FeatureCollection, Point, Polygon, MultiPolygon } from 'geojson';
 
-const BASE = import.meta.env.VITE_API_BASE ?? '/api';
+export const BASE = import.meta.env.VITE_API_BASE ?? '/api';
+
+async function send<T>(method: string, path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try { const j = await res.json(); if (j?.detail) detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* not JSON */ }
+    throw Object.assign(new Error(detail), { status: res.status });
+  }
+  return res.json() as Promise<T>;
+}
 
 async function get<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
   const qs = new URLSearchParams();
@@ -48,3 +59,165 @@ export const api = {
   layers: (aoi: string) => get<Layer[]>('/layers', { aoi, overlay: true }),
   kpis: (district?: string) => get<Kpis>('/kpis', { district }),
 };
+
+// ---- Major-mineral leases, lease audit and change review (DATA_CONTRACT sections 8-10)
+export interface LeaseProps {
+  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string;
+  area_ha: number; planted_scenario: string; audit_buffer_m: number; simulated: boolean;
+  approved_annual_quota_t?: number;
+}
+export interface AuditCandidate {
+  candidate_id: string; inside_m2: number; outside_m2: number; change_score: number | null; review_status: string;
+  centroid: Point;
+}
+export interface AuditRow {
+  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string;
+  planted_scenario: string; simulated: boolean; buffer_m: number; lease_area_ha: number; job_id: string | null;
+  before_date: string | null; after_date: string | null; inside_change_m2: number; outside_change_m2: number;
+  candidates: AuditCandidate[]; rank: number; flags: string[];
+}
+export interface AuditResult {
+  runs: { job_id: string; aoi_id: string; before_date: string; after_date: string; method: string }[];
+  lease_count: number; flagged_count: number; leases: AuditRow[]; disclaimer: string;
+}
+export interface CandidateProps {
+  job_id: string; candidate_id: string; area_m2: number; change_score: number | null; mean_dbsi: number | null;
+  mean_dndvi: number | null; review_status: string; reviewed_by: string | null; reviewed_at: string | null;
+  review_note: string | null; inside_m2: number; outside_m2: number; location: 'inside' | 'outside';
+}
+export interface ChangeRun {
+  job_id: string; aoi_id: string; before_date: string; after_date: string; method: string; candidate_count: number;
+  overlay: { url: string; bounds_wgs84: [number, number, number, number] | null } | null;
+  review_counts: Record<string, number>;
+}
+export interface RiskFactor { factor: string; value: number; weight: number; points: number; detail: string; sources: string[] }
+export interface LeaseRisk {
+  lease_id: string; district: string; score: number; level: 'high' | 'medium' | 'low'; quota_state: string;
+  factors: RiskFactor[]; halt_recommended: boolean; halt_basis: string[]; rank?: number;
+}
+export interface LeaseDetail {
+  lease: Feature<Polygon | MultiPolygon, LeaseProps>;
+  audit_buffer: Feature<Polygon | MultiPolygon, { lease_id: string }>;
+}
+export interface StoredDem { name: string; source: 'stored' | 'survey'; product: string; label: string; period: string; end_year: number; sort_key: string;
+  sigma_m: number; asset_id?: string; filename?: string; sha256?: string; uploaded_by?: string }
+export interface CutPatch { id: string; zone: 'lease' | 'ring'; volume_m3: number; area_m2: number; max_depth_m: number; center: { longitude: number; latitude: number } }
+export interface VolumeZone { cells: number; cut_m3: number; cut_unc_m3: number; fill_m3: number; fill_unc_m3: number;
+  cut_area_m2: number; fill_area_m2: number; max_cut_m: number }
+export interface LeaseVolume {
+  volume_version: string; lease_id: string; aoi_id: string; ring_m: number; before: StoredDem; after: StoredDem; years_between: number;
+  days_between?: number;
+  pixel_area_m2: number; crs: string; bias_m: number; sigma_m: number; sigma_source: string; stable_cells: number; min_change_m: number;
+  zones: { lease: VolumeZone; ring: VolumeZone }; formulas: Record<string, string>; vintage_note: string; sources: string[];
+  simulated_lease: boolean; terrain: TerrainAnalysis; patches: CutPatch[];
+}
+export interface CaseSummary { case_id: string; lease_id: string; status: string }
+
+export interface ReconMonth {
+  month: string; measured_t: number | null; measured_unc_t_1sigma: number | null; dispatched_t: number | null;
+  weighed_t: number | null; declared_t: number | null; allowed_t: number; after_expiry: boolean;
+  sources: Partial<Record<'measured' | 'dispatched' | 'weighed' | 'declared', string>>;
+}
+export interface ReconGap { gap: string; formula: string; value_t: number; pct_of_reference: number; threshold_t: number; flagged: boolean; sources: string[] }
+export interface ReconCheck { check: string; status: 'pass' | 'fail' | 'warn' | 'no_data'; detail: string; sources: string[] }
+export interface Reconciliation {
+  lease: { lease_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string; simulated: boolean };
+  period: { start: string; end: string; months: number };
+  conversion: { mineral: string; bulk_density_t_m3: number; royalty_inr_per_t: number; placeholder: boolean; note: string };
+  quantities: {
+    measured_t: { value: number; uncertainty_t_1sigma: number; volume_m3: number; bulk_density_t_m3: number; note: string; sources: string[] };
+    dispatched_t: { value: number; passes: number; night_passes: number; sources: string[] };
+    weighed_t: { value: number; sources: string[] }; declared_t: { value: number; sources: string[] }; allowed_t: { value: number; sources: string[] };
+  };
+  monthly: ReconMonth[]; records: Record<string, Record<string, unknown>>;
+  gaps: ReconGap[]; quota_state: 'within' | 'approaching' | 'over'; checks: ReconCheck[];
+  royalty: { rate_inr_per_t: number; placeholder_rate: boolean; unaccounted_t: number; overweight_t: number; undeclared_t: number;
+    royalty_at_risk_inr: number; royalty_at_risk_unc_inr_1sigma: number; royalty_due_on_dispatched_inr: number; royalty_paid_inr: number;
+    formula: string; sources: string[] };
+  flags: string[]; simulated: boolean; disclaimer: string;
+}
+
+export const leaseApi = {
+  leases: (f: { district?: string; aoi?: string } = {}) => get<FeatureCollection<Polygon | MultiPolygon, LeaseProps>>('/leases', f),
+  lease: (id: string) => get<LeaseDetail>(`/leases/${encodeURIComponent(id)}`),
+  audit: (district?: string) => get<AuditResult>('/lease-audit', { district }),
+  candidates: (id: string) => get<FeatureCollection<Polygon | MultiPolygon, CandidateProps>>(`/lease-audit/${encodeURIComponent(id)}/candidates`),
+  latestRun: (aoi: string) => get<ChangeRun>('/change-runs/latest', { aoi }),
+  risk: (district?: string) => get<{ leases: LeaseRisk[] }>('/risk', { district }),
+  allLayers: (aoi: string) => get<Layer[]>('/layers', { aoi }),
+  review: (jobId: string, candidateId: string, body: { officer: string; decision: 'accept' | 'reject' | 'reset'; note?: string }) =>
+    send<{ review_status: string }>('POST', `/change-runs/${jobId}/candidates/${encodeURIComponent(candidateId)}/review`, body),
+  reconciliation: (id: string, start?: string, end?: string) => get<Reconciliation>(`/leases/${encodeURIComponent(id)}/reconciliation`, { start, end }),
+  openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
+  dems: (id: string) => get<{ lease_id: string; aoi_id: string; dems: StoredDem[]; vintage_note: string }>(`/leases/${encodeURIComponent(id)}/dems`),
+  volume: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
+    send<LeaseVolume>('POST', `/leases/${encodeURIComponent(id)}/volume`, body),
+  volumeJob: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
+    send<{ job_id: string; job_access_token: string }>('POST', `/leases/${encodeURIComponent(id)}/volume-jobs`, body),
+  uploadSurveyDem: async (id: string, file: File, surveyDate: string, officer: string) => {
+    const form = new FormData();
+    form.append('dem', file); form.append('survey_date', surveyDate); form.append('officer', officer);
+    const res = await fetch(`${BASE}/leases/${encodeURIComponent(id)}/survey-dems`, { method: 'POST', body: form });
+    if (!res.ok) {
+      let detail = `${res.status} ${res.statusText}`;
+      try { const j = await res.json(); if (j?.detail) detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch { /* not JSON */ }
+      throw new Error(detail);
+    }
+    return res.json() as Promise<{ name: string; asset_id: string; sha256: string }>;
+  },
+  deleteSurveyDem: (id: string, assetId: string) =>
+    send<{ deleted: string }>('DELETE', `/leases/${encodeURIComponent(id)}/survey-dems/${assetId}`, undefined),
+};
+
+export interface HaltRec {
+  rec_id: string; lease_id: string; status: 'pending' | 'approved' | 'rejected'; basis: string[]; score: number; level: string;
+  period: { start: string; end: string; months: number }; created_at: string; decided_at: string | null;
+  decided_by: string | null; reason: string | null; case_id: string | null;
+}
+export interface CaseFact {
+  fact_id: string; kind: string; statement_en: string; statement_mr: string; data: Record<string, unknown>;
+  sources: string[]; status: 'proposed' | 'approved' | 'rejected'; reviewed_by: string | null; reviewed_at: string | null;
+}
+export interface CaseDoc {
+  doc_id: string; kind: 'show_cause_notice' | 'halt_order'; lang: 'en' | 'mr'; status: string; sha256: string; fact_ids: string[];
+  created_at: string; created_by: string; approved_at: string | null; approved_by: string | null; url: string;
+}
+export interface AuditEvent { at: string; actor: string; entity: string; action: string; detail: Record<string, unknown> | null }
+export interface CaseListItem {
+  case_id: string; lease_id: string; status: string; period_start: string; period_end: string; district: string;
+  origin: { type: string; basis?: string[]; rec_id?: string; note?: string }; created_at: string; created_by: string;
+}
+export interface CaseDetail extends CaseListItem {
+  lease: { lease_id: string; lessee: string; mineral: string; district: string; valid_from: string; valid_to: string; simulated: boolean };
+  manifest_key: string; manifest_sha256: string; facts: CaseFact[]; documents: CaseDoc[]; audit_trail: AuditEvent[]; simulated: boolean;
+}
+
+async function getText(path: string): Promise<string> {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${path}`);
+  return res.text();
+}
+
+export const caseApi = {
+  halts: (status?: string) => get<HaltRec[]>('/halt-recommendations', { status }),
+  scan: (district?: string) => send<{ created: unknown[]; already_pending: unknown[] }>('POST', `/halt-recommendations/scan${district ? `?district=${encodeURIComponent(district)}` : ''}`, {}),
+  decide: (recId: string, body: { decision: 'approve' | 'reject'; officer: string; reason: string }) =>
+    send<{ status: string; case_id?: string | null }>('POST', `/halt-recommendations/${recId}/decision`, body),
+  leaseRisk: (id: string) => get<LeaseRisk & { disclaimer: string }>(`/leases/${encodeURIComponent(id)}/risk`),
+  cases: () => get<CaseListItem[]>('/cases'),
+  case: (id: string) => get<CaseDetail>(`/cases/${encodeURIComponent(id)}`),
+  manifest: (id: string) => get<Record<string, unknown>>(`/cases/${encodeURIComponent(id)}/manifest`),
+  reviewFacts: (id: string, body: { officer: string; approve: string[]; reject: string[]; note?: string }) =>
+    send<unknown>('POST', `/cases/${encodeURIComponent(id)}/facts/review`, body),
+  draft: (id: string, body: { officer: string; kind: 'show_cause_notice' | 'halt_order' }) =>
+    send<CaseDoc[]>('POST', `/cases/${encodeURIComponent(id)}/documents`, body),
+  docText: (url: string) => getText(url),
+  approveDoc: (id: string, docId: string, officer: string) =>
+    send<unknown>('POST', `/cases/${encodeURIComponent(id)}/documents/${docId}/approve`, { officer }),
+  evidenceUrl: (id: string, factId: string) => `${BASE}/cases/${encodeURIComponent(id)}/facts/${factId}/evidence`,
+  attachTerrain: (id: string, body: { officer: string; before: string; after: string; min_change_m?: number | null }) =>
+    send<CaseDetail>('POST', `/cases/${encodeURIComponent(id)}/facts/terrain`, body),
+};
+
+export const reportUrl = (district?: string) =>
+  `${BASE}/reports/executive${district ? `?district=${encodeURIComponent(district)}` : ''}`;

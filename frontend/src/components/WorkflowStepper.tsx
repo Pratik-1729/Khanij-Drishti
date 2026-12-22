@@ -1,11 +1,11 @@
 import { useI18n } from '../i18n';
 import type { AppView } from './TopBar';
 
-const steps = ['workflow_select', 'workflow_change', 'workflow_terrain', 'workflow_permit', 'workflow_case'] as const;
+const steps = ['workflow_monitor', 'workflow_change', 'workflow_volume', 'workflow_reconcile', 'workflow_case'] as const;
 
 export function WorkflowStepper({ view }: { view: AppView }) {
   const { t } = useI18n();
-  const current = view === 'operations' ? 1 : 3;
+  const current = view === 'system' ? 0 : view === 'operations' || view === 'iccc' ? 1 : view === 'terrain' || view === 'twin' ? 3 : view === 'recon' ? 4 : view === 'halts' || view === 'cases' ? 5 : 2;
   return (
     <nav className="workflow-strip" aria-label={t('workflow_label')}>
       <ol>

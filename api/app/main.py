@@ -14,12 +14,20 @@ from uuid import UUID
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from . import assets as asset_store
+from .aois import AOIS
+from .audit import lease_audit
+from .reconcile import LeaseNotFound, verify_lease
+from . import cases as case_flow
+from . import lease_volume
+from .terrain import TerrainInputError
+from fastapi.responses import PlainTextResponse
+from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
 from .config import ASSET_MAX_BYTES, DATA_DIR, SYNTH_DIR, MINIO_BUCKET
 from .db import feature_collection, one, pool, rows
 from .migrations import apply_migrations
@@ -364,7 +372,56 @@ async def terrain_analyze(
             "source_assets": [{"role": role, **source} for role, source in zip(("before", "after"), sources)]}
 
 
-@app.get("/jobs/{job_id}/result", summary="Fetch a completed terrain result using its bearer capability")
+@app.post("/change/detect", status_code=202,
+          summary="Queue a before/after Sentinel-2 scene pair for change detection (change.detect/1)")
+async def change_detect(
+    before: UploadFile = File(..., description="Earlier Sentinel-2 L2A GeoTIFF (B02,B03,B04,B08,B8A,B11,B12,SCL)"),
+    after: UploadFile = File(..., description="Later Sentinel-2 L2A GeoTIFF of the same AOI"),
+    aoi_id: str = Form(..., description="AOI id, e.g. CG_Korba_Gevra_coal"),
+    before_date: Optional[date] = Form(None, description="Acquisition date of the before scene"),
+    after_date: Optional[date] = Form(None, description="Acquisition date of the after scene"),
+    dbsi_min: float = Form(CHANGE_DEFAULTS["dbsi_min"], ge=0, le=1),
+    dndvi_max: float = Form(CHANGE_DEFAULTS["dndvi_max"], ge=-1, le=0),
+    min_valid_fraction: float = Form(CHANGE_DEFAULTS["min_valid_fraction"], gt=0, le=1),
+    min_area_m2: float = Form(CHANGE_DEFAULTS["min_area_m2"], ge=0, le=1_000_000),
+    reflectance_offset: float = Form(CHANGE_DEFAULTS["reflectance_offset"], ge=-2000, le=0),
+):
+    """Store both scenes privately (SHA-256), then queue the change worker. Poll /jobs/{id} and read
+    /jobs/{id}/result for candidate polygons. Candidates are for officer review, not findings."""
+    if aoi_id not in AOIS:
+        raise HTTPException(422, f"Unknown AOI {aoi_id!r}.")
+    if before_date and after_date and after_date <= before_date:
+        raise HTTPException(422, "after_date must be later than before_date.")
+    _require_tiff(before)
+    _require_tiff(after)
+    before_bytes = await before.read(ASSET_MAX_BYTES + 1)
+    after_bytes = await after.read(ASSET_MAX_BYTES + 1)
+    if len(before_bytes) > ASSET_MAX_BYTES or len(after_bytes) > ASSET_MAX_BYTES:
+        raise HTTPException(413, f"Each scene must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
+    detector = {"dbsi_min": dbsi_min, "dndvi_max": dndvi_max, "min_valid_fraction": min_valid_fraction,
+                "min_area_m2": min_area_m2, "reflectance_offset": reflectance_offset}
+    job_id, job_token = await run_in_threadpool(
+        asset_store.create_job, "change.detect", {"aoi_id": aoi_id, "detector": detector})
+    sources = await _persist_job_sources(job_id, [
+        ("before", before, before_bytes, {"aoi_id": aoi_id, "acquisition_date": before_date and before_date.isoformat()}),
+        ("after", after, after_bytes, {"aoi_id": aoi_id, "acquisition_date": after_date and after_date.isoformat()}),
+    ], "imagery")
+    await run_in_threadpool(asset_store.finish_job, job_id, "queued", 5,
+                            {"message": "Scenes stored; waiting for the change-detection worker."})
+    try:
+        await run_in_threadpool(publish_envelope, JobEnvelope.create(job_id, "change.detect"))
+    except Exception as exc:
+        await run_in_threadpool(asset_store.finish_job, job_id, "failed", 100, {}, "queue_unavailable",
+                                "Change detection could not be queued. Source scenes are retained.")
+        logger.exception("Could not queue change detection", extra={"job_id": str(job_id)})
+        raise HTTPException(503, "Change worker queue is unavailable. The scenes were stored; retry the task.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "contract_version": "change.detect/1",
+            "message": "Scenes stored privately. Change detection is queued.",
+            "source_assets": [{"role": role, **source} for role, source in zip(("before", "after"), sources)]}
+
+
+@app.get("/jobs/{job_id}/result", summary="Fetch a completed job result (terrain or change.detect) using its bearer capability")
 def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-Token")):
     try:
         result = asset_store.get_job_result(job_id, job_token)
@@ -377,7 +434,7 @@ def job_result(job_id: UUID, job_token: str | None = Header(None, alias="X-Job-T
         if not job:
             raise HTTPException(404, "Job not found.")
         if job["status"] != "complete":
-            raise HTTPException(409, "Terrain result is not ready yet.")
+            raise HTTPException(409, "Job result is not ready yet.")
         raise HTTPException(404, "This job has no downloadable result.")
     return JSONResponse(result)
 
@@ -403,6 +460,7 @@ def worker_status():
 @app.get("/health")
 def health():
     r = one("SELECT (SELECT count(*) FROM alerts) AS alerts, (SELECT count(*) FROM permits) AS permits, "
+            "(SELECT count(*) FROM leases) AS leases, "
             "(SELECT count(*) FROM layers) AS layers, postgis_version() AS postgis")
     try:
         ensure_bucket()
@@ -411,7 +469,7 @@ def health():
     return {"status": "ok", "object_storage": "ok", "asset_bucket": MINIO_BUCKET, **r}
 
 
-@app.get("/aois", summary="The 11 AOIs as polygons, with alert counts")
+@app.get("/aois", summary="The AOIs as polygons, with alert counts")
 def aois():
     return feature_collection("""
         SELECT a.*, count(al.alert_id)::int AS alert_count,
@@ -484,6 +542,463 @@ def permit_detail(permit_id: str):
                         "WHERE permit_id = %s ORDER BY month", (permit_id,)),
         "alerts": [r["alert_id"] for r in rows("SELECT alert_id FROM alerts WHERE permit_id=%s", (permit_id,))],
     }
+
+
+@app.get("/leases", summary="Major-mineral mining lease polygons (SIMULATED)")
+def leases(aoi: Optional[str] = None, district: Optional[str] = None, mineral: Optional[str] = None,
+           scenario: Optional[str] = Query(None, description="planted scenario, e.g. outside_boundary"),
+           active_on: Optional[date] = Query(None, description="only leases valid on this date")):
+    where, params = _where({"aoi_id": aoi, "district": district, "mineral": mineral, "planted_scenario": scenario})
+    if active_on:
+        where += " AND %s BETWEEN valid_from AND valid_to"
+        params = [*params, active_on]
+    return feature_collection("SELECT * FROM leases", where, params, "ORDER BY lease_id")
+
+
+@app.get("/lease-audit", summary="Lease boundary audit: change inside vs outside each lease, ranked (flow F2)")
+def lease_audit_route(aoi: Optional[str] = None, district: Optional[str] = None,
+                      job_id: Optional[UUID] = Query(None, description="one change.detect run; default latest per AOI"),
+                      buffer_m: Optional[int] = Query(None, ge=10, le=5000,
+                                                      description="outside ring width; default each lease's audit_buffer_m"),
+                      min_outside_m2: float = Query(10000, ge=0, description="outside area that raises a flag"),
+                      min_candidate_m2: float = Query(5000, ge=0, description="ignore smaller candidates")):
+    return lease_audit(aoi, district, job_id, buffer_m, min_outside_m2, min_candidate_m2)
+
+
+MONTH = r"^20\d\d-(0[1-9]|1[0-2])$"
+
+
+class MeasuredVolume(BaseModel):
+    volume_m3: float
+    uncertainty_m3_1sigma: float = 0
+    source: str = "caller-supplied volume"
+
+
+class PermitVerifyRequest(BaseModel):
+    lease_id: str
+    start: str = "2024-01"
+    end: str = "2025-12"
+    measured: Optional[MeasuredVolume] = None
+
+
+def _check_months(start: str, end: str) -> None:
+    import re
+    if not (re.match(MONTH, start) and re.match(MONTH, end)) or start > end:
+        raise HTTPException(422, "start and end must be YYYY-MM months with start <= end.")
+
+
+@app.get("/leases/{lease_id}/reconciliation",
+         summary="Reconcile a lease: measured vs e-TP vs weighbridge vs MCDR vs quota, royalty at risk (SIMULATED)")
+def lease_reconciliation(lease_id: str, start: str = "2024-01", end: str = "2025-12"):
+    """Synchronous permits.verify/1 for screens; POST /permits/verify runs the same check as a job."""
+    _check_months(start, end)
+    try:
+        return verify_lease(lease_id, start, end)
+    except LeaseNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.post("/permits/verify", status_code=202, summary="Queue a permits.verify reconciliation job for one lease")
+def queue_permits_verify(request: PermitVerifyRequest):
+    _check_months(request.start, request.end)
+    if not one("SELECT 1 AS ok FROM leases WHERE lease_id=%s", (request.lease_id,)):
+        raise HTTPException(404, f"lease {request.lease_id} not found")
+    params = request.model_dump()
+    job_id, job_token = asset_store.create_job("permits.verify", params)
+    asset_store.finish_job(job_id, "queued", 5, {"message": "Waiting for the reconciliation worker."})
+    try:
+        publish_envelope(JobEnvelope.create(job_id, "permits.verify"))
+    except Exception as exc:
+        asset_store.finish_job(job_id, "failed", 100, {}, "queue_unavailable", "Reconciliation could not be queued.")
+        raise HTTPException(503, "Worker queue is unavailable. Check RabbitMQ and retry.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued",
+            "contract_version": "permits.verify/1"}
+
+
+# ---------------------------------------------------------------- Phase 7 (L6): risk, halts, cases, notices
+class HaltDecision(BaseModel):
+    decision: str
+    officer: str
+    reason: str
+
+
+class CaseCreate(BaseModel):
+    lease_id: str
+    officer: str
+    start: str = "2024-01"
+    end: str = "2025-12"
+    note: Optional[str] = None
+
+
+class FactReview(BaseModel):
+    officer: str
+    approve: list[str] = []
+    reject: list[str] = []
+    note: Optional[str] = None
+
+
+class DraftRequest(BaseModel):
+    officer: str
+    kind: str = "show_cause_notice"
+
+
+class OfficerAction(BaseModel):
+    officer: str
+
+
+def _flow(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except (case_flow.NotFound, LeaseNotFound) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except case_flow.WorkflowError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/risk", summary="Explainable risk score for every lease, ranked (SIMULATED records)")
+def risk_ranking(district: Optional[str] = None, aoi: Optional[str] = None,
+                 start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    ranked = case_flow.risk_ranking(district, aoi, start, end)
+    return {"risk_version": "risk/1", "period": {"start": start, "end": end}, "count": len(ranked),
+            "leases": ranked, "simulated": True}
+
+
+@app.get("/leases/{lease_id}/risk", summary="Explainable risk score and quota state for one lease")
+def lease_risk(lease_id: str, start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    return _flow(case_flow.lease_risk, lease_id, start, end)
+
+
+@app.post("/halt-recommendations/scan", summary="Raise halt recommendations for leases that meet the halt rule")
+def halt_scan(district: Optional[str] = None, start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    return case_flow.scan_halts(district, start, end)
+
+
+@app.get("/halt-recommendations", summary="Halt recommendation queue (officer review)")
+def halt_list(status: Optional[str] = Query(None, pattern="^(pending|approved|rejected)$")):
+    return case_flow.list_halts(status)
+
+
+@app.post("/halt-recommendations/{rec_id}/decision",
+          summary="Officer approves or rejects a halt recommendation, with a reason")
+def halt_decide(rec_id: UUID, body: HaltDecision):
+    return _flow(case_flow.decide_halt, rec_id, body.decision, body.officer, body.reason)
+
+
+@app.post("/cases", status_code=201, summary="Open an enforcement case with a hashed evidence manifest")
+def case_create(body: CaseCreate):
+    _check_months(body.start, body.end)
+    origin = {"type": "manual", "note": body.note} if body.note else {"type": "manual"}
+    return _flow(case_flow.create_case, body.lease_id, body.officer, body.start, body.end, origin)
+
+
+@app.get("/cases", summary="Enforcement cases")
+def case_list(status: Optional[str] = None, lease_id: Optional[str] = None):
+    return case_flow.list_cases(status, lease_id)
+
+
+@app.get("/cases/{case_id}", summary="Case with facts, documents and audit trail")
+def case_detail(case_id: str):
+    return _flow(case_flow.get_case, case_id)
+
+
+@app.get("/cases/{case_id}/manifest", summary="The frozen evidence manifest (its SHA-256 is on the case)")
+def case_manifest(case_id: str):
+    return _flow(case_flow.get_manifest, case_id)
+
+
+@app.post("/cases/{case_id}/facts/review", summary="Officer approves or rejects proposed facts")
+def case_facts_review(case_id: str, body: FactReview):
+    return _flow(case_flow.review_facts, case_id, body.officer, body.approve, body.reject, body.note)
+
+
+@app.post("/cases/{case_id}/documents", status_code=201,
+          summary="Draft an English + Marathi show-cause notice or halt order from approved facts only")
+def case_draft(case_id: str, body: DraftRequest):
+    return _flow(case_flow.draft_documents, case_id, body.officer, body.kind)
+
+
+@app.get("/cases/{case_id}/documents/{doc_id}", response_class=PlainTextResponse,
+         summary="Document text (Markdown)")
+def case_document(case_id: str, doc_id: UUID):
+    text, doc = _flow(case_flow.document_text, case_id, doc_id)
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8",
+                             headers={"X-Document-SHA256": doc["sha256"].strip(),
+                                      "X-Document-Status": doc["status"]})
+
+
+@app.post("/cases/{case_id}/documents/{doc_id}/approve",
+          summary="Officer approves a draft for issue (the system never sends it)")
+def case_document_approve(case_id: str, doc_id: UUID, body: OfficerAction):
+    return _flow(case_flow.approve_document, case_id, doc_id, body.officer)
+
+
+# ---------------------------------------------------------------- change review screens (Developer Block A)
+class CandidateReview(BaseModel):
+    officer: str
+    decision: str
+    note: Optional[str] = None
+
+
+@app.get("/change-runs/latest", summary="Latest change run for an AOI, with overlay bounds and review counts")
+def change_run_latest(aoi: str):
+    from .audit import latest_run
+    run = latest_run(aoi)
+    if not run:
+        raise HTTPException(404, f"no change run for {aoi} yet")
+    return run
+
+
+@app.get("/change-runs/{job_id}/overlay.png", summary="Change overlay (red = changed) for the review screen")
+def change_run_overlay(job_id: UUID):
+    """The overlay is derived from public Sentinel-2 imagery, so the dashboard may show it without the job token."""
+    from .audit import overlay_object
+    key = overlay_object(job_id)
+    if not key:
+        raise HTTPException(404, "this run has no overlay (it predates artifact storage; re-run change detection)")
+    try:
+        body = get_object(key)
+    except Exception as exc:
+        raise HTTPException(503, "Object storage is unavailable.") from exc
+    try:
+        data = body.read()
+    finally:
+        body.close()
+        body.release_conn()
+    return StreamingResponse(BytesIO(data), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/lease-audit/{lease_id}/candidates", summary="Change candidates touching a lease or its audit ring (GeoJSON)")
+def lease_audit_candidates(lease_id: str, buffer_m: Optional[int] = Query(None, ge=50, le=5000)):
+    from .audit import lease_candidates
+    if not one("SELECT 1 AS ok FROM leases WHERE lease_id=%s", (lease_id,)):
+        raise HTTPException(404, f"lease {lease_id} not found")
+    return lease_candidates(lease_id, buffer_m)
+
+
+@app.post("/change-runs/{job_id}/candidates/{candidate_id}/review",
+          summary="Officer accepts or rejects a change candidate (a reason is required to reject)")
+def change_candidate_review(job_id: UUID, candidate_id: str, body: CandidateReview):
+    from .audit import review_candidate
+    try:
+        return review_candidate(job_id, candidate_id, body.officer, body.decision, body.note)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+# ---------------------------------------------------------------- Phase 8 (L5) environment, Phase 9 SAR layers
+class ChecklistUpdate(BaseModel):
+    officer: str
+    status: str
+    note: Optional[str] = None
+
+
+@app.get("/leases/{lease_id}/environment",
+         summary="L5 screening: change around the lease, EC/CTO records, EC-condition checklist (SIMULATED)")
+def lease_environment(lease_id: str, start: str = "2024-01", end: str = "2025-12"):
+    _check_months(start, end)
+    try:
+        return verify_lease(lease_id, start, end)["environment"]
+    except LeaseNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.put("/leases/{lease_id}/ec-checklist/{condition_id}", summary="Officer records the status of one EC condition")
+def ec_checklist_update(lease_id: str, condition_id: str, body: ChecklistUpdate):
+    from .environment import CONDITIONS
+    if condition_id not in {c[0] for c in CONDITIONS}:
+        raise HTTPException(404, f"unknown condition {condition_id}")
+    if body.status not in ("complied", "not_complied", "partly_complied", "not_verified"):
+        raise HTTPException(422, "status must be complied, not_complied, partly_complied or not_verified.")
+    if not body.officer.strip():
+        raise HTTPException(409, "An officer name is required.")
+    if not one("SELECT 1 AS ok FROM leases WHERE lease_id=%s", (lease_id,)):
+        raise HTTPException(404, f"lease {lease_id} not found")
+    from psycopg.types.json import Jsonb
+    from .db import cursor
+    with cursor() as cur:
+        cur.execute("""INSERT INTO ec_checklist (lease_id, condition_id, status, note, officer)
+                       VALUES (%s,%s,%s,%s,%s) ON CONFLICT (lease_id, condition_id) DO UPDATE
+                       SET status=EXCLUDED.status, note=EXCLUDED.note, officer=EXCLUDED.officer, updated_at=now()""",
+                    (lease_id, condition_id, body.status, body.note, body.officer.strip()))
+        cur.execute("""INSERT INTO audit_log (actor, entity, entity_id, action, detail)
+                       VALUES (%s,'ec_checklist',%s,'updated',%s)""",
+                    (body.officer.strip(), lease_id, Jsonb({"condition_id": condition_id, "status": body.status,
+                                                            "note": body.note})))
+    return next(c for c in lease_environment(lease_id)["checklist"] if c["condition_id"] == condition_id)
+
+
+SAR_PRODUCTS = {
+    "activity_heatmap": "Share of Sentinel-1 dates with a strong backscatter change per pixel: where something keeps "
+                        "changing (machinery, stockpiles, pit faces, river bars).",
+    "max_change_heatmap": "Largest backscatter change between any two dates (dB): one-off events stand out.",
+    "monsoon_minus_dry_dB": "Mean monsoon minus mean dry-season backscatter (dB): water and wet sand darken, "
+                            "so seasonal river change dominates.",
+    "s1_VV_dB": "One Sentinel-1 date, VV backscatter in dB: bright = rough or metal surfaces (machinery, rubble), "
+                "dark = smooth or wet (water, wet sand).",
+    "s1_RGB_VV-VH-ratio": "One Sentinel-1 date as a VV / VH / ratio colour composite: helps tell vegetation from "
+                          "bare ground and water.",
+}
+SAR_CAVEAT = ("PRELIMINARY. Precomputed Sentinel-1 GRD figures, not yet from the Phase 9 calibrated, terrain-corrected "
+              "pipeline. Backscatter change shows that the surface or its moisture changed; it does not show what "
+              "changed, who changed it, or whether it was illegal. Water and radar layover/shadow can mimic activity.")
+
+
+@app.get("/sar/layers", summary="Precomputed Sentinel-1 activity and log-ratio layers (preliminary)")
+def sar_layers(aoi: Optional[str] = None):
+    where, params = _where({"aoi_id": aoi})
+    out = []
+    for r in rows(f"""SELECT * FROM layers WHERE {where} AND (kind LIKE 's1\\_%%' OR kind = 'figure_s1'
+                       OR kind LIKE 'sar%%') ORDER BY aoi_id, kind, acq_date NULLS LAST""", params):
+        product = next((k for k in SAR_PRODUCTS if r["layer_id"].endswith(k) or r["kind"] == k), None)
+        out.append({**r, "url": "/files/" + r["path"], "product": product or r["kind"],
+                    "explanation": SAR_PRODUCTS.get(product) if product else None,
+                    "georeferenced": bool(r["overlay"]), "preliminary": True})
+    return {"layers": out, "count": len(out), "preliminary": True, "caveat": SAR_CAVEAT}
+
+
+@app.get("/reports/executive", summary="Executive report PDF for a district and period (flow F7, SIMULATED data)")
+def executive_report(district: Optional[str] = None, start: str = "2024-01", end: str = "2025-12",
+                     format: str = Query("pdf", pattern="^(pdf|json)$")):
+    from . import report
+    _check_months(start, end)
+    if format == "json":
+        return report.build_report_data(district, start, end)
+    try:
+        pdf, sha, _key = report.generate(district, start, end)
+    except ObjectStoreError as exc:
+        raise HTTPException(503, "Report could not be stored. Check MinIO and retry.") from exc
+    name = f"khanij-drishti-{(district or 'all').lower()}-{start}-{end}.pdf"
+    return StreamingResponse(BytesIO(pdf), media_type="application/pdf",
+                             headers={"Content-Disposition": f'inline; filename="{name}"',
+                                      "X-Report-SHA256": sha})
+
+
+@app.get("/audit/{entity_id}", summary="Audit trail for a case or halt recommendation")
+def audit_log(entity_id: str):
+    return case_flow.audit_trail(entity_id)
+
+
+@app.get("/leases/{lease_id}", summary="One major-mineral lease with its audit buffer ring (SIMULATED)")
+def lease_detail(lease_id: str):
+    fc = feature_collection("SELECT * FROM leases", "lease_id = %s", [lease_id])
+    if not fc["features"]:
+        raise HTTPException(404, f"lease {lease_id} not found")
+    ring = one("""SELECT ST_AsGeoJSON(ST_Difference(
+                      ST_Buffer(geom::geography, audit_buffer_m)::geometry, geom), 6)::json AS geometry
+                  FROM leases WHERE lease_id = %s""", (lease_id,))
+    return {"lease": fc["features"][0], "audit_buffer": {"type": "Feature", "geometry": ring["geometry"],
+                                                       "properties": {"lease_id": lease_id, "simulated": True}}}
+
+
+def _lease_and_ring(lease_id: str) -> tuple[dict, dict]:
+    try:
+        return lease_volume.lease_with_ring(lease_id)
+    except LeaseNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/leases/{lease_id}/dems", summary="Elevation models for a lease: stored global DEMs and uploaded surveys, oldest first")
+def lease_dems(lease_id: str):
+    lease, _ = _lease_and_ring(lease_id)
+    return {"lease_id": lease_id, "aoi_id": lease["properties"].get("aoi_id"),
+            "dems": lease_volume.available_dems(lease), "vintage_note": lease_volume.VINTAGE_NOTE}
+
+
+@app.post("/leases/{lease_id}/survey-dems", status_code=201, summary="Upload a survey DEM for one lease (kept privately in MinIO)")
+async def upload_survey_dem(lease_id: str, dem: UploadFile = File(..., description="Survey elevation GeoTIFF"),
+                            survey_date: date = Form(..., description="Date the survey was flown or measured"),
+                            officer: str = Form(...), vertical_datum: Optional[str] = Form(None)):
+    if not officer.strip():
+        raise HTTPException(422, "Officer name is required.")
+    if survey_date > date.today():
+        raise HTTPException(422, "Survey date cannot be in the future.")
+    lease, _ = _lease_and_ring(lease_id)
+    _require_tiff(dem)
+    data = await dem.read(ASSET_MAX_BYTES + 1)
+    if len(data) > ASSET_MAX_BYTES:
+        raise HTTPException(413, f"DEM upload must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
+    try:
+        raster = await run_in_threadpool(lease_volume.check_survey_dem, lease, data)
+        stored = await run_in_threadpool(asset_store.store_lease_dem, BytesIO(data), dem.filename, lease_id,
+                                         lease["properties"].get("aoi_id"), survey_date.isoformat(),
+                                         officer.strip(), raster, vertical_datum)
+    except (lease_volume.VolumeError, TerrainInputError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ObjectStoreError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {**stored, "name": f"{lease_volume.SURVEY_PREFIX}{stored['asset_id']}", "survey_date": survey_date.isoformat()}
+
+
+@app.delete("/leases/{lease_id}/survey-dems/{asset_id}", summary="Delete an uploaded survey DEM that no case fact uses")
+def delete_survey_dem(lease_id: str, asset_id: UUID):
+    name = f"{lease_volume.SURVEY_PREFIX}{asset_id}"
+    used = one("""SELECT case_id, fact_id FROM case_facts WHERE kind='terrain_volume'
+                  AND (data->>'before' = %s OR data->>'after' = %s) LIMIT 1""", (name, name))
+    if used:
+        raise HTTPException(409, f"{used['case_id']} fact {used['fact_id']} uses this DEM as evidence; it cannot be deleted.")
+    if not asset_store.delete_lease_dem(lease_id, asset_id):
+        raise HTTPException(404, "Survey DEM not found for this lease.")
+    return {"deleted": str(asset_id)}
+
+
+class LeaseVolumeBody(BaseModel):
+    before: str
+    after: str
+    min_change_m: Optional[float] = None
+
+
+@app.post("/leases/{lease_id}/volume", summary="Cut/fill inside a lease and its audit ring (synchronous; small DEMs)")
+def lease_volume_run(lease_id: str, body: LeaseVolumeBody):
+    lease, ring = _lease_and_ring(lease_id)
+    try:
+        return lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
+    except (lease_volume.VolumeError, TerrainInputError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/leases/{lease_id}/volume-jobs", status_code=202, summary="Queue lease.volume on the worker; poll /jobs/{id}")
+def lease_volume_job(lease_id: str, body: LeaseVolumeBody):
+    lease, _ = _lease_and_ring(lease_id)
+    names = {d["name"] for d in lease_volume.available_dems(lease)}
+    missing = [n for n in (body.before, body.after) if n not in names]
+    if missing:
+        raise HTTPException(422, f"Unknown elevation model for this lease: {missing[0]}")
+    params = {"lease_id": lease_id, **body.model_dump()}
+    job_id, job_token = asset_store.create_job("lease.volume", params)
+    asset_store.finish_job(job_id, "queued", 5, {"message": "Waiting for the terrain worker."})
+    try:
+        publish_envelope(JobEnvelope.create(job_id, "lease.volume"))
+    except Exception as exc:
+        asset_store.finish_job(job_id, "failed", 100, {}, "queue_unavailable", "Volume job could not be queued.")
+        raise HTTPException(503, "Worker queue is unavailable.") from exc
+    return {"job_id": str(job_id), "job_access_token": job_token, "status": "queued", "volume_version": lease_volume.VOLUME_VERSION}
+
+
+class TerrainFactBody(LeaseVolumeBody):
+    officer: str
+
+
+@app.post("/cases/{case_id}/facts/terrain", summary="Recompute a lease volume and add it to a case as a proposed fact")
+def case_terrain_fact(case_id: str, body: TerrainFactBody):
+    case = _flow(case_flow.get_case, case_id)
+    lease, ring = _lease_and_ring(case["lease_id"])
+    try:
+        volume = lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
+    except (lease_volume.VolumeError, TerrainInputError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return _flow(case_flow.add_terrain_fact, case_id, body.officer, volume)
+
+
+@app.get("/cases/{case_id}/facts/{fact_id}/evidence", summary="Download the evidence file behind a case fact")
+def case_fact_evidence(case_id: str, fact_id: str):
+    payload, sha = _flow(case_flow.fact_evidence, case_id, fact_id)
+    return Response(payload, media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="{case_id}_{fact_id}_evidence.json"', "X-Evidence-SHA256": sha})
 
 
 @app.get("/detections", summary="Machine / boat detections as GeoJSON points")
