@@ -125,11 +125,12 @@ def check_survey_dem(lease: dict[str, Any], data: bytes) -> dict[str, Any]:
 
 
 def lease_with_ring(lease_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The lease as a GeoJSON feature and its audit ring geometry (lease buffered by audit_buffer_m, minus the lease)."""
+    """The lease as a GeoJSON feature and its audit ring geometry (lease buffered by audit_buffer_m, minus every lease)."""
     from .db import one
     from .reconcile import LeaseNotFound
     r = one("""SELECT ST_AsGeoJSON(geom, 6)::json AS geometry, to_jsonb(l) - 'geom' AS properties,
-                      ST_AsGeoJSON(ST_Difference(ST_Buffer(geom::geography, audit_buffer_m)::geometry, geom), 6)::json AS ring
+                      ST_AsGeoJSON(ST_Difference(ST_Buffer(geom::geography, audit_buffer_m)::geometry,
+                          (SELECT ST_Union(o.geom) FROM leases o WHERE o.aoi_id = l.aoi_id)), 6)::json AS ring
                FROM leases l WHERE lease_id = %s""", (lease_id,))
     if not r:
         raise LeaseNotFound(f"lease {lease_id} not found")

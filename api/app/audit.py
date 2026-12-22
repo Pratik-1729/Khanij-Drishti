@@ -3,7 +3,7 @@
 For every lease, change candidates from the latest completed `change.detect` run of its AOI (or one
 named run) are split into change **inside** the lease and change in the **outside ring** (the band
 `buffer_m` wide around the boundary). Inside change is expected mining activity and feeds L2;
-outside change is a boundary-violation *candidate* for officer review. Leases are ranked by outside
+outside change (ground inside another lease is left out) is a boundary-violation *candidate* for officer review. Leases are ranked by outside
 area, then inside area.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ zones AS (
   SELECT l.*, r.job_id, r.before_date, r.after_date, r.method, r.method_version,
          coalesce(%(buffer_m)s::integer, l.audit_buffer_m) AS buffer_m,
          ST_Difference(ST_Buffer(l.geom::geography, coalesce(%(buffer_m)s::integer, l.audit_buffer_m))::geometry,
-                       l.geom) AS ring
+                       (SELECT ST_Union(o.geom) FROM leases o WHERE o.aoi_id = l.aoi_id)) AS ring
   FROM leases l LEFT JOIN runs r ON r.aoi_id = l.aoi_id
   WHERE (%(aoi)s::text IS NULL OR l.aoi_id = %(aoi)s::text)
     AND (%(district)s::text IS NULL OR l.district = %(district)s::text)
@@ -155,7 +155,7 @@ def lease_candidates(lease_id: str, buffer_m: int | None = None,
     WITH z AS (
       SELECT l.lease_id, l.aoi_id, l.geom,
              ST_Difference(ST_Buffer(l.geom::geography, coalesce(%(b)s::integer, l.audit_buffer_m))::geometry,
-                           l.geom) AS ring
+                       (SELECT ST_Union(o.geom) FROM leases o WHERE o.aoi_id = l.aoi_id)) AS ring
       FROM leases l WHERE l.lease_id = %(l)s),
     r AS (SELECT job_id FROM change_runs c JOIN z USING (aoi_id) ORDER BY completed_at DESC LIMIT 1)
     SELECT c.job_id, c.candidate_id, c.area_m2, c.change_score, c.mean_dbsi, c.mean_dndvi, c.review_status,
