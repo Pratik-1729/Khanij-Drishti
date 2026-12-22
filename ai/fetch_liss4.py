@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import time
+from datetime import date, timedelta
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -153,18 +154,41 @@ def when(item: dict) -> str:
     return str(p.get("datetime") or p.get("start_datetime") or p.get("DOP") or "")[:10]
 
 
+MAX_RANGE_DAYS = 360   # Bhoonidhi refuses a search window longer than 366 days (HTTP 406)
+
+
+def windows(start: str, end: str) -> list[tuple[str, str]]:
+    """Split [start, end] into consecutive windows the API accepts."""
+    s, e = date.fromisoformat(start), date.fromisoformat(end)
+    if s > e:
+        raise SystemExit("--start must not be after --end")
+    out = []
+    while s <= e:
+        w_end = min(e, s + timedelta(days=MAX_RANGE_DAYS - 1))
+        out.append((s.isoformat(), w_end.isoformat()))
+        s = w_end + timedelta(days=1)
+    return out
+
+
 def search(sess: Session, aoi: str, args) -> list[dict]:
-    q = query(aoi, args.start, args.end, args.collections, not args.include_offline, args.max_cloud)
     items: list[dict] = []
-    while True:
-        time.sleep(SEARCH_GAP_S)
-        doc = sess.call(f"{API}/data/search", q)
-        feats = doc.get("features", [])
-        items += feats
-        nxt = next((l.get("href") for l in doc.get("links", []) if l.get("rel") == "next"), None)
-        if not feats or not nxt or len(items) >= 1000:
-            break
-        q = {**q, "token": urllib.parse.parse_qs(urllib.parse.urlparse(nxt).query).get("token", [""])[0]}
+    seen: set[str] = set()
+    for w_start, w_end in windows(args.start, args.end):
+        q = query(aoi, w_start, w_end, args.collections, not args.include_offline, args.max_cloud)
+        got = 0
+        while True:
+            time.sleep(SEARCH_GAP_S)
+            doc = sess.call(f"{API}/data/search", q)
+            feats = doc.get("features", [])
+            for f in feats:
+                key = f'{f.get("collection")}|{f.get("id")}|{when(f)}|{cloud(f)}'   # windows may overlap at the edges
+                if key not in seen:
+                    seen.add(key); items.append(f)
+            got += len(feats)
+            nxt = next((l.get("href") for l in doc.get("links", []) if l.get("rel") == "next"), None)
+            if not feats or not nxt or got >= 1000:
+                break
+            q = {**q, "token": urllib.parse.parse_qs(urllib.parse.urlparse(nxt).query).get("token", [""])[0]}
     items.sort(key=lambda i: (cloud(i), when(i)))
     return items
 
