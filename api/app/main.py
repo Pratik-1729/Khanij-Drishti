@@ -24,7 +24,7 @@ from .aois import AOIS
 from .audit import lease_audit
 from .reconcile import LeaseNotFound, verify_lease
 from . import cases as case_flow
-from . import lease_volume
+from . import land_ai, lease_volume
 from .terrain import TerrainInputError
 from fastapi.responses import PlainTextResponse
 from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
@@ -385,6 +385,8 @@ async def change_detect(
     min_valid_fraction: float = Form(CHANGE_DEFAULTS["min_valid_fraction"], gt=0, le=1),
     min_area_m2: float = Form(CHANGE_DEFAULTS["min_area_m2"], ge=0, le=1_000_000),
     reflectance_offset: float = Form(CHANGE_DEFAULTS["reflectance_offset"], ge=-2000, le=0),
+    method: str = Form("baseline", pattern="^(baseline|ai)$",
+                       description="baseline = dBSI/dNDVI rule; ai = trained land model (new mine footprint)"),
 ):
     """Store both scenes privately (SHA-256), then queue the change worker. Poll /jobs/{id} and read
     /jobs/{id}/result for candidate polygons. Candidates are for officer review, not findings."""
@@ -392,6 +394,8 @@ async def change_detect(
         raise HTTPException(422, f"Unknown AOI {aoi_id!r}.")
     if before_date and after_date and after_date <= before_date:
         raise HTTPException(422, "after_date must be later than before_date.")
+    if method == "ai" and not land_ai.available():
+        raise HTTPException(503, "The AI model file is not installed on this server. Use method=baseline.")
     _require_tiff(before)
     _require_tiff(after)
     before_bytes = await before.read(ASSET_MAX_BYTES + 1)
@@ -399,7 +403,7 @@ async def change_detect(
     if len(before_bytes) > ASSET_MAX_BYTES or len(after_bytes) > ASSET_MAX_BYTES:
         raise HTTPException(413, f"Each scene must be {ASSET_MAX_BYTES // (1024 * 1024)} MB or smaller.")
     detector = {"dbsi_min": dbsi_min, "dndvi_max": dndvi_max, "min_valid_fraction": min_valid_fraction,
-                "min_area_m2": min_area_m2, "reflectance_offset": reflectance_offset}
+                "min_area_m2": min_area_m2, "reflectance_offset": reflectance_offset, "method": method}
     job_id, job_token = await run_in_threadpool(
         asset_store.create_job, "change.detect", {"aoi_id": aoi_id, "detector": detector})
     sources = await _persist_job_sources(job_id, [
@@ -889,8 +893,9 @@ def lease_detail(lease_id: str):
     if not fc["features"]:
         raise HTTPException(404, f"lease {lease_id} not found")
     ring = one("""SELECT ST_AsGeoJSON(ST_Difference(
-                      ST_Buffer(geom::geography, audit_buffer_m)::geometry, geom), 6)::json AS geometry
-                  FROM leases WHERE lease_id = %s""", (lease_id,))
+                      ST_Buffer(geom::geography, audit_buffer_m)::geometry,
+                          (SELECT ST_Union(o.geom) FROM leases o WHERE o.aoi_id = l.aoi_id)), 6)::json AS geometry
+                  FROM leases l WHERE lease_id = %s""", (lease_id,))
     return {"lease": fc["features"][0], "audit_buffer": {"type": "Feature", "geometry": ring["geometry"],
                                                        "properties": {"lease_id": lease_id, "simulated": True}}}
 

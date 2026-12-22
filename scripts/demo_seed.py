@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -16,10 +17,18 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-API = "http://localhost:8000"
+API = os.environ.get("KD_API", "http://localhost:8000")
 ROOT = Path(__file__).resolve().parent.parent
-S2 = ROOT / "data" / "05_sentinel2" / "MH_Chandrapur_coal"
-PAIR = ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif")
+# The data pack may sit in data/ or one level down in data/Data.
+DATA = next((p for p in (ROOT / "data", ROOT / "data" / "Data") if (p / "05_sentinel2").is_dir()), ROOT / "data")
+S2 = DATA / "05_sentinel2"
+# site -> scene pair and detector. Chandrapur keeps the rule its simulated leases were drawn around; elsewhere the
+# AI method is used, because the rule mistakes fallow fields for digging (1,200 ha of them at Nagpur).
+PAIRS = {
+    "MH_Chandrapur_coal": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "baseline"),
+    "MH_Surjagarh_Gadchiroli_iron": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "ai"),
+    "MH_Nagpur_manganese": ("S2_2024-01-13_cc0.tif", "S2_2025-12-13_cc0.tif", "ai"),
+}
 OUT = ROOT / "data" / "demo"
 failures: list[str] = []
 
@@ -49,18 +58,18 @@ def multipart(fields: dict[str, str], files: dict[str, Path]) -> tuple[bytes, st
     return b"".join(parts), f"multipart/form-data; boundary={b}"
 
 
-def ensure_change_run() -> None:
-    audit = call("GET", "/lease-audit?aoi=MH_Chandrapur_coal")
+def ensure_change_run(aoi: str) -> None:
+    before, after, method = PAIRS[aoi]
+    audit = call("GET", f"/lease-audit?aoi={aoi}")
     if audit["runs"]:
         print(f"  change run already present ({audit['runs'][0]['job_id']})")
         return
-    files = {"before": S2 / PAIR[0], "after": S2 / PAIR[1]}
+    files = {"before": S2 / aoi / before, "after": S2 / aoi / after}
     missing = [str(p) for p in files.values() if not p.is_file()]
     if missing:
-        check("Sentinel-2 scenes present", False, ", ".join(missing))
+        check(f"Sentinel-2 scenes present for {aoi} (python ai/fetch_sites.py s2)", False, ", ".join(missing))
         return
-    body, ctype = multipart({"aoi_id": "MH_Chandrapur_coal", "before_date": "2024-01-08",
-                             "after_date": "2025-12-28"}, files)
+    body, ctype = multipart({"aoi_id": aoi, "before_date": before[3:13], "after_date": after[3:13], "method": method}, files)
     job = call("POST", "/change/detect", body, {"Content-Type": ctype})
     token = {"X-Job-Token": job["job_access_token"]}
     print(f"  change.detect queued ({job['job_id']}); waiting for the worker...")
@@ -69,7 +78,7 @@ def ensure_change_run() -> None:
         if st["status"] in ("complete", "failed", "rejected", "cancelled"):
             break
         time.sleep(3)
-    check("change.detect completed", st["status"] == "complete", st.get("error_message") or st["status"])
+    check(f"change.detect completed ({method})", st["status"] == "complete", st.get("error_message") or st["status"])
 
 
 def main() -> int:
@@ -81,8 +90,9 @@ def main() -> int:
     print("==> Seed data")
     check("leases loaded", health["leases"] == 9, f"{health['leases']} leases, {health['alerts']} alerts")
 
-    print("==> Satellite change (Chandrapur)")
-    ensure_change_run()
+    for aoi in PAIRS:
+        print(f"==> Satellite change ({aoi})")
+        ensure_change_run(aoi)
 
     print("==> Halt recommendations")
     scan = call("POST", "/halt-recommendations/scan")
@@ -94,6 +104,12 @@ def main() -> int:
     top = audit["leases"][0] if audit["leases"] else {}
     check("lease audit ranks 101 first", top.get("lease_id") == "MH-CHD-ML-101",
           f"{top.get('lease_id')} {top.get('flags')}")
+    gad = {r["lease_id"]: r for r in call("GET", "/lease-audit?district=Gadchiroli")["leases"]}
+    check("lease audit GAD-202: mine spills outside", "outside_boundary_candidate" in gad["MH-GAD-ML-202"]["flags"],
+          f"{gad['MH-GAD-ML-202']['outside_change_m2'] / 1e4:.1f} ha outside")
+    quiet = [r["lease_id"] for r in [*gad.values(), *call("GET", "/lease-audit?district=Nagpur")["leases"]]
+             if r["lease_id"] in ("MH-GAD-ML-203", "MH-NGP-ML-302") and r["flags"] == ["no_change"]]
+    check("compliant leases show no change", len(quiet) == 2, ", ".join(quiet))
     risk = call("GET", "/risk")
     check("risk ranking", risk["count"] == 9, ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
                                                       for r in risk["leases"]))

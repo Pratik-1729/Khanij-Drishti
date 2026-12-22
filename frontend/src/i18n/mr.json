@@ -540,5 +540,13 @@
   "mv_show_saved": "जतन केलेला निकाल दाखवा",
   "mv_saved_runs": "जतन केलेले निकाल",
   "mv_saved_result": "जतन केलेला निकाल:",
-  "mv_measure_again": "पुन्हा मोजा"
+  "mv_measure_again": "पुन्हा मोजा",
+  "ai_site": "ठिकाणाचे AI निकाल",
+  "ai_layer": "AI निकाल",
+  "ai_layers_off": "AI निकाल: बंद",
+  "ai_no_layer": "या ठिकाणासाठी अद्याप AI निकाल नाही",
+  "ai_screening_note": "फक्त प्राथमिक तपासणी; अधिकाऱ्याने पडताळणी करावी",
+  "ai_m1_mine_probability": "आढळलेल्या खाणी (M1)",
+  "ai_m2_change": "नवीन खाण क्षेत्र (M2)",
+  "ai_m3_riverbed_score": "नदीपात्रातील वाळू बदल (M3)"
 }

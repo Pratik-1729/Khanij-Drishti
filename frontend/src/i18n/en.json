@@ -540,5 +540,13 @@
   "mv_show_saved": "Show saved result",
   "mv_saved_runs": "Saved results",
   "mv_saved_result": "Saved result:",
-  "mv_measure_again": "Measure again"
+  "mv_measure_again": "Measure again",
+  "ai_site": "AI results for site",
+  "ai_layer": "AI result",
+  "ai_layers_off": "AI results: off",
+  "ai_no_layer": "No AI result for this site yet",
+  "ai_screening_note": "Screening only; an officer must check",
+  "ai_m1_mine_probability": "Mines found (M1)",
+  "ai_m2_change": "New mine area (M2)",
+  "ai_m3_riverbed_score": "River sand disturbance (M3)"
 }

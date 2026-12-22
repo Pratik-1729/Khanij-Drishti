@@ -16,13 +16,13 @@ screen says otherwise; say so out loud once at the start.
 | Time | Step | What to show | Check |
 |---|---|---|---|
 | 0:00 | Problem | 958 MSS triggers, 51 % inspected; July optical image all cloud | |
-| 0:40 | Satellite change | Chandrapur overlay; lease audit ranks MH-CHD-ML-101 first, 16 ha outside | `GET /lease-audit?district=Chandrapur` |
+| 0:40 | Satellite change | Gadchiroli: lease MH-GAD-ML-202, 32.6 ha of new mine outside its (simulated) line, on forest. Then Chandrapur: 101 has 3.9 ha of new clearing around a working coal pit; 103 has 4.3 ha inside an expired lease | `GET /lease-audit?district=Gadchiroli` |
 | 1:30 | Volume | Terrain volume for the demo pit; say "30 m DSM, preliminary" | |
 | 2:00 | Reconciliation | MH-CHD-ML-102 over quota (4.40 Mt vs 4.0 Mt) | `GET /leases/MH-CHD-ML-102/reconciliation` |
-| 2:20 | Halt | Approve the pending halt for 101 with a reason; case opens | `POST /halt-recommendations/{id}/decision` |
+| 2:20 | Halt | Approve the pending halt for 202 with a reason; case opens | `POST /halt-recommendations/{id}/decision` |
 | 2:40 | Notice | Marathi halt order from approved facts only; approve it | `GET /cases/{id}/documents/{doc}` |
 | 3:00 | 3D twin | Cut/fill, profile, quota gauge (Developer) | |
-| 4:00 | ICCC + environment | Risk ranking; GAD-202 vegetation loss 3.6 ha | `GET /risk`, `GET /leases/MH-GAD-ML-202/environment` |
+| 4:00 | ICCC + environment | Risk ranking; GAD-202 forest loss 54 ha (measured from images) | `GET /risk`, `GET /leases/MH-GAD-ML-202/environment` |
 | 4:40 | Ask | Six-month pilot | |
 
 ## DGM Nagpur (10–12 minutes)
@@ -30,7 +30,7 @@ screen says otherwise; say so out loud once at the start.
 | Step | What DGM sees | Endpoint |
 |---|---|---|
 | 1 | ICCC: Chandrapur, Gadchiroli, Nagpur leases, KPIs, royalty at risk (placeholder rates) | `GET /risk`, `GET /reports/executive?format=json` |
-| 2 | Lease boundary audit from Sentinel-2 | `GET /lease-audit?district=Chandrapur` |
+| 2 | Lease boundary audit from Sentinel-2 | `GET /lease-audit?district=Gadchiroli` |
 | 3 | Lease twin: pit and stockpile volume over time | terrain workspace |
 | 4 | Reconciliation → over quota → halt recommendation → officer approves | `/leases/{id}/reconciliation`, `/halt-recommendations` |
 | 5 | Environmental ring and EC checklist | `/leases/{id}/environment` |
