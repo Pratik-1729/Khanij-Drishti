@@ -110,3 +110,15 @@ def test_prepare_aligns_to_grid(env):
         green, nir = ds.read(1), ds.read(3)
         assert green[5, 5] == 250 and nir[-5, -5] == 400
     assert (raw.parent / "quicklooks" / (Path(index["file"]).stem + ".png")).exists()
+
+
+def test_pick_without_cloud_cover_spreads_dry_months():
+    import fetch_liss4
+    items = [{"id": f"S{y}{m:02d}", "bbox": [79.0, 21.6, 79.9, 20.8],
+              "properties": {"datetime": f"{y}-{m:02d}-05T00:00:00Z", "Online": "Y"}}
+             for y in (2024, 2025) for m in range(1, 13)]
+    chosen = fetch_liss4.pick(items, 3, AOI)
+    dates = [fetch_liss4.when(i) for i in chosen]
+    assert dates[0] == "2024-01-05" and dates[-1] == "2025-12-05"     # spans the whole period
+    assert all(int(d[5:7]) not in (6, 7, 8, 9) for d in dates)       # no monsoon scenes
+    assert fetch_liss4.cloud_label(chosen[0]) == "cloud not reported"

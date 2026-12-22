@@ -132,21 +132,52 @@ def query(aoi: str, start: str, end: str, collections: list[str], online_only: b
     filters = []
     if online_only:
         filters.append({"op": "eq", "args": [{"property": "Online"}, "Y"]})
-    if max_cloud is not None:
-        filters.append({"op": "lt", "args": [{"property": "Cloud_Cover"}, str(max_cloud)]})
+    # Cloud cover is not filtered on the server: LISS-IV items do not carry Cloud_Cover, so a server-side
+    # filter would drop every scene. --max-cloud is applied locally, to scenes that report it.
     if filters:
         q["filter"] = filters[0] if len(filters) == 1 else {"op": "and", "args": filters}
     return q
 
 
-def cloud(item: dict) -> float:
+def cloud(item: dict) -> float | None:
+    """Reported cloud cover in percent, or None (Bhoonidhi LISS-IV items do not report it)."""
     p = item.get("properties", {})
     for k in ("Cloud_Cover", "eo:cloud_cover", "cloud_cover"):
         try:
             return float(p[k])
         except (KeyError, TypeError, ValueError):
             pass
-    return 100.0
+    return None
+
+
+# Typical cloud over Vidarbha by month (%), used only to rank scenes that report no cloud cover:
+# the dry season (November to April) first, the monsoon (June to September) last.
+SEASON_CLOUD = {1: 10, 2: 10, 3: 15, 4: 20, 5: 30, 6: 80, 7: 90, 8: 90, 9: 75, 10: 40, 11: 15, 12: 10}
+DRY_MAX = 30
+
+
+def cloud_rank(item: dict) -> float:
+    c = cloud(item)
+    if c is not None:
+        return c
+    m = when(item)[5:7]
+    return SEASON_CLOUD.get(int(m), 100) if m.isdigit() else 100
+
+
+def cloud_label(item: dict) -> str:
+    c = cloud(item)
+    return f"{c:.0f}% cloud" if c is not None else "cloud not reported"
+
+
+def coverage(item: dict, aoi: str) -> float:
+    """Share of the AOI box inside the scene's bounding box (0..1)."""
+    b = item.get("bbox") or []
+    if len(b) != 4:
+        return 1.0
+    w, e, s_, n = min(b[0], b[2]), max(b[0], b[2]), min(b[1], b[3]), max(b[1], b[3])
+    aw, as_, ae, an = bbox(aoi)
+    ix = max(0.0, min(e, ae) - max(w, aw)); iy = max(0.0, min(n, an) - max(s_, as_))
+    return round(ix * iy / ((ae - aw) * (an - as_)), 3)
 
 
 def when(item: dict) -> str:
@@ -182,6 +213,8 @@ def search(sess: Session, aoi: str, args) -> list[dict]:
             feats = doc.get("features", [])
             for f in feats:
                 key = f'{f.get("collection")}|{f.get("id")}|{when(f)}|{cloud(f)}'   # windows may overlap at the edges
+                if args.max_cloud is not None and cloud(f) is not None and cloud(f) >= args.max_cloud:
+                    continue
                 if key not in seen:
                     seen.add(key); items.append(f)
             got += len(feats)
@@ -189,21 +222,28 @@ def search(sess: Session, aoi: str, args) -> list[dict]:
             if not feats or not nxt or got >= 1000:
                 break
             q = {**q, "token": urllib.parse.parse_qs(urllib.parse.urlparse(nxt).query).get("token", [""])[0]}
-    items.sort(key=lambda i: (cloud(i), when(i)))
+    items.sort(key=lambda i: (-coverage(i, aoi), cloud_rank(i), when(i)))
     return items
 
 
-def pick(items: list[dict], n: int) -> list[dict]:
-    """Least cloudy first, but at most one scene per month so the time series stays spread out."""
-    out, months = [], set()
-    for it in items:
-        m = when(it)[:7]
-        if m in months:
-            continue
-        out.append(it); months.add(m)
-        if len(out) >= n:
-            break
-    return sorted(out, key=when)
+def pick(items: list[dict], n: int, aoi: str | None = None) -> list[dict]:
+    """At most one scene per month (the best-covering, clearest). When cloud cover is reported, take the n
+    clearest months. When it is not, take dry-season months spread evenly from first to last, so the set
+    spans the whole period (a before and an after for change detection)."""
+    best: dict[str, dict] = {}
+    for it in sorted(items, key=lambda i: (-(coverage(i, aoi) if aoi else 1.0), cloud_rank(i), when(i))):
+        best.setdefault(when(it)[:7], it)
+    months = list(best.values())
+    if all(cloud(i) is not None for i in months):
+        return sorted(sorted(months, key=lambda i: (cloud_rank(i), when(i)))[:n], key=when)
+    full = [i for i in months if not aoi or coverage(i, aoi) >= 0.9] or months
+    dry = sorted([i for i in full if cloud_rank(i) <= DRY_MAX] or full, key=when)
+    if len(dry) <= n:
+        return dry
+    if n == 1:
+        return [dry[-1]]
+    idx = sorted({round(k * (len(dry) - 1) / (n - 1)) for k in range(n)})
+    return [dry[k] for k in idx]
 
 
 def download(sess: Session, item: dict, dest_dir: Path) -> str:
@@ -264,14 +304,19 @@ def main(argv=None) -> None:
         items = search(sess, aoi, args)
         (d / "search.json").write_text(json.dumps(items, indent=1))
         online = [i for i in items if str(i.get("properties", {}).get("Online", "Y")) == "Y"]
-        log(f"{aoi}: {len(items)} scene(s), {len(online)} online; clearest: "
-            + ", ".join(f"{when(i)} ({cloud(i):.0f}% cloud)" for i in online[:5]))
+        log(f"{aoi}: {len(items)} scene(s), {len(online)} online")
+        chosen = pick(online, args.max_per_aoi, aoi)
+        log("  would download: " if args.action != "download" else "  downloading: ")
+        for i in chosen:
+            log(f"    {when(i)}  {cloud_label(i)}, covers {coverage(i, aoi):.0%} of the AOI  {i['id']}")
+        if any(cloud(i) is None for i in chosen):
+            log("  Cloud cover is not reported: dry-season months are preferred. Check the quicklooks after prepare_liss4.py.")
         if args.action != "download":
             continue
         manifest_path = d / "manifest.json"
         manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
         (d / "raw").mkdir(exist_ok=True)
-        for it in pick(online, args.max_per_aoi):
+        for it in chosen:
             log(f"  downloading {when(it)} {it['id']} ...")
             status = download(sess, it, d / "raw")
             log(f"    {status}")
