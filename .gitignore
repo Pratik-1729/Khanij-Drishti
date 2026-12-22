@@ -11,6 +11,7 @@ frontend/dist/
 .env
 .env.*
 !.env.example
+ai/.auth/
 /data/
 *.terrain.json
 *.change.json

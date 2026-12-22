@@ -34,6 +34,7 @@ docker compose restart api worker                          # they read l2/ and l
 python ai/make_surveys.py --upload                         # simulated surveys -> volume series
 python ai/land_dofa.py; python ai/compare_dofa.py          # second model, tried and not used
 python ai/metrics_sheet.py                                 # docs/metrics-sheet.md
+python ai/fetch_liss4.py download; python ai/prepare_liss4.py  # optional ISRO LISS-IV 5.8 m scenes (Bhoonidhi account)
 ```
 
 Set `KHANIJ_DATA` if the data pack is not in `data/Data` or `data`.
@@ -62,6 +63,28 @@ removed half the time, so it also works without them; the `_vnir` rows in the me
 3. `land_model.predict(land_model.load("models/khanij_land.pt", "cuda"), bands)`
 
 No Pixxel image is in the data pack, so this path has not been tested on real Pixxel data.
+
+## ISRO LISS-IV images (optional, 5.8 m)
+
+`ai/fetch_liss4.py` searches ISRO's Bhoonidhi for ResourceSat-2/2A LISS-IV scenes over every AOI and downloads the
+clearest one per month (default 4 per AOI, 2024 to 2025). Imagery of 5 m and coarser is free under India's 2023 space
+policy, but you need a free account at https://bhoonidhi.nrsc.gov.in. Set `BHOONIDHI_USER` (and `BHOONIDHI_PASS`, or type
+it when asked); the login token is cached in `ai/.auth/` (gitignored), the password is never saved.
+
+```powershell
+python ai/fetch_liss4.py list-collections     # confirm the LISS-IV collection ids on the live API
+python ai/fetch_liss4.py search               # what exists, no download
+python ai/fetch_liss4.py download --max-per-aoi 4 --max-cloud 20
+python ai/prepare_liss4.py                    # data/05b_liss4/<aoi>/L4_<date>_<id>.tif + quicklooks + index.json
+python -m pytest ai/test_liss4.py -q          # offline checks (fake API, synthetic scene)
+```
+
+Prepared files have green, red and near-infrared at 5 m on the AOI's Sentinel-2 UTM grid (pixel edges line up with the
+10 m S2 pixels), as raw sensor DN. Only scenes marked online can be downloaded; others must be ordered on the website.
+Not yet used by the models: they need reflectance (not DN) and were trained at 10 m. Next steps are to convert to
+top-of-atmosphere reflectance from the product metadata, then score M1 on Nagpur's small pits at 5 m against the
+current 0.00. The API endpoints and limits were taken from Bhoonidhi's public API description and have not been run
+against the live service from this repo yet.
 
 ## In the app
 
