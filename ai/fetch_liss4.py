@@ -10,6 +10,8 @@ You need a free Bhoonidhi account: https://bhoonidhi.nrsc.gov.in/bhoonidhi/login
     python ai/fetch_liss4.py search                           # all 13 AOIs, 2024-2025; writes the search results only
     python ai/fetch_liss4.py search --aoi MH_Nagpur_manganese --start 2025-01-01 --end 2025-05-31
     python ai/fetch_liss4.py download --max-per-aoi 4         # least cloudy scenes per AOI; finished files are skipped
+    python ai/fetch_liss4.py thumbs --aoi MH_Nagpur_manganese # small quicklooks in <aoi>/thumbs/ to check cloud by eye
+    python ai/fetch_liss4.py download --aoi MH_Nagpur_manganese --ids <scene id> ...   # exactly these scenes
     python ai/prepare_liss4.py                                # then clip and align them to our grids
 
 API (Bhoonidhi, NRSC): POST /auth/token, POST /data/search (STAC + CQL2-JSON), GET /download?id=&collection=.
@@ -246,6 +248,28 @@ def pick(items: list[dict], n: int, aoi: str | None = None) -> list[dict]:
     return [dry[k] for k in idx]
 
 
+def save_thumbs(items: list[dict], aoi: str, dest: Path, min_coverage: float) -> None:
+    """Save Bhoonidhi's small quicklook JPEGs (public, about 100 kB each) so cloud can be checked by eye
+    before the 500 MB downloads. File names start with the date, then the scene id to pass to --ids."""
+    dest.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for it in sorted(items, key=when):
+        if coverage(it, aoi) < min_coverage:
+            continue
+        href = ((it.get("assets") or {}).get("thumbnail") or {}).get("href")
+        out = dest / f"{when(it)}_{it.get('id')}.jpg"
+        if not href or out.exists():
+            continue
+        try:
+            with urllib.request.urlopen(urllib.request.Request(href, headers={"User-Agent": UA}), timeout=60) as r:
+                out.write_bytes(r.read())
+            n += 1
+        except (urllib.error.URLError, OSError) as e:
+            log(f"  thumbnail failed for {it.get('id')}: {e}")
+        time.sleep(SEARCH_GAP_S)
+    log(f"  {n} new thumbnail(s) in {dest}")
+
+
 def download(sess: Session, item: dict, dest_dir: Path) -> str:
     dest = dest_dir / f"{item['collection']}__{item['id']}.zip"
     if dest.exists() and dest.stat().st_size > 0:
@@ -276,7 +300,7 @@ def download(sess: Session, item: dict, dest_dir: Path) -> str:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("action", choices=["list-collections", "search", "download"])
+    ap.add_argument("action", choices=["list-collections", "search", "thumbs", "download"])
     ap.add_argument("--aoi", action="append", help="AOI id (repeatable); default: all AOIs")
     ap.add_argument("--start", default="2024-01-01")
     ap.add_argument("--end", default="2025-12-31")
@@ -284,6 +308,8 @@ def main(argv=None) -> None:
     ap.add_argument("--max-per-aoi", type=int, default=4, help="scenes to download per AOI (least cloudy, one per month)")
     ap.add_argument("--collections", nargs="+", default=COLLECTIONS)
     ap.add_argument("--include-offline", action="store_true", help="also list scenes that must be ordered")
+    ap.add_argument("--ids", nargs="+", help="download exactly these scene ids (from search.json or thumbs/)")
+    ap.add_argument("--min-coverage", type=float, default=0.9, help="thumbs: only scenes covering this share of the AOI")
     ap.add_argument("--user"); ap.add_argument("--password")
     args = ap.parse_args(argv)
 
@@ -305,7 +331,16 @@ def main(argv=None) -> None:
         (d / "search.json").write_text(json.dumps(items, indent=1))
         online = [i for i in items if str(i.get("properties", {}).get("Online", "Y")) == "Y"]
         log(f"{aoi}: {len(items)} scene(s), {len(online)} online")
-        chosen = pick(online, args.max_per_aoi, aoi)
+        if args.ids:
+            chosen = sorted([i for i in online if i.get("id") in set(args.ids)], key=when)
+            missing = set(args.ids) - {i.get("id") for i in chosen}
+            if missing:
+                log(f"  not found online for {aoi}: {', '.join(sorted(missing))}")
+        else:
+            chosen = pick(online, args.max_per_aoi, aoi)
+        if args.action == "thumbs":
+            save_thumbs(online, aoi, d / "thumbs", args.min_coverage)
+            continue
         log("  would download: " if args.action != "download" else "  downloading: ")
         for i in chosen:
             log(f"    {when(i)}  {cloud_label(i)}, covers {coverage(i, aoi):.0%} of the AOI  {i['id']}")

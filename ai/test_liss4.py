@@ -122,3 +122,10 @@ def test_pick_without_cloud_cover_spreads_dry_months():
     assert dates[0] == "2024-01-05" and dates[-1] == "2025-12-05"     # spans the whole period
     assert all(int(d[5:7]) not in (6, 7, 8, 9) for d in dates)       # no monsoon scenes
     assert fetch_liss4.cloud_label(chosen[0]) == "cloud not reported"
+
+
+def test_download_exact_ids(env):
+    import fetch_liss4
+    fetch_liss4.main(["download", "--aoi", AOI, "--ids", "L4_5", "--user", "u", "--password", "pw"])
+    manifest = json.loads((env / "data" / "05b_liss4" / AOI / "manifest.json").read_text())
+    assert list(manifest) == ["L4_5"]
