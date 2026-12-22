@@ -8,6 +8,7 @@ spread of the corrected difference over that same stable ground.
 """
 from __future__ import annotations
 
+import json
 import math
 from datetime import date
 import re
@@ -271,3 +272,102 @@ def _patches(terrain: dict, in_lease: np.ndarray, in_ring: np.ndarray, crs: str,
                     "center": r["center"]})
     out.sort(key=lambda p: -p["volume_m3"])
     return out[:limit]
+
+
+# ---------------------------------------------------------------- saved results
+# A result depends only on the lease geometry, the two DEMs (survey DEMs are immutable uploads;
+# stored DEMs are fixed files) and the threshold, so it is measured once and reused.
+
+def _min_key(min_change_m: float | None) -> float:
+    return -1.0 if min_change_m is None else round(float(min_change_m), 3)
+
+
+def _run_meta(row: dict[str, Any]) -> dict[str, Any]:
+    return {"run_id": str(row["run_id"]), "before": row["before_dem"], "after": row["after_dem"],
+            "min_change_m": None if row["min_change_key"] < 0 else row["min_change_key"],
+            "volume_version": row["volume_version"], "sha256": row["sha256"], "summary": row["summary"],
+            "measured_by": row["measured_by"], "measured_at": row["measured_at"].isoformat()}
+
+
+def _load_run(row: dict[str, Any]) -> dict[str, Any] | None:
+    from .storage import get_object
+    try:
+        body = get_object(row["object_key"])
+        try:
+            result = json.loads(body.read())
+        finally:
+            body.close()
+            body.release_conn()
+    except Exception:
+        return None  # object missing: treat as not saved, the caller measures again
+    result["saved"] = _run_meta(row)
+    return result
+
+
+def find_run(lease_id: str, before: str, after: str, min_change_m: float | None = None) -> dict[str, Any] | None:
+    from .db import one
+    row = one("""SELECT * FROM lease_volume_runs WHERE lease_id=%s AND before_dem=%s AND after_dem=%s
+                 AND min_change_key=%s AND volume_version=%s""",
+              (lease_id, before, after, _min_key(min_change_m), VOLUME_VERSION))
+    return _load_run(row) if row else None
+
+
+def get_run(lease_id: str, run_id: str) -> dict[str, Any] | None:
+    from .db import one
+    row = one("SELECT * FROM lease_volume_runs WHERE lease_id=%s AND run_id=%s", (lease_id, run_id))
+    return _load_run(row) if row else None
+
+
+def list_runs(lease_id: str) -> list[dict[str, Any]]:
+    from .db import rows
+    return [_run_meta(r) for r in rows("""SELECT * FROM lease_volume_runs WHERE lease_id=%s
+                                          AND volume_version=%s ORDER BY measured_at DESC""",
+                                       (lease_id, VOLUME_VERSION))]
+
+
+def save_run(result: dict[str, Any], min_change_m: float | None, measured_by: str | None) -> dict[str, Any]:
+    """Store the full result privately in MinIO and index it; a re-measure replaces the old run."""
+    import hashlib
+    import uuid
+    from psycopg.types.json import Jsonb
+    from .db import cursor
+    from .storage import put_private_json
+    result = {k: v for k, v in result.items() if k != "saved"}
+    payload = json.dumps(result, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    sha = hashlib.sha256(payload).hexdigest()
+    run_id = uuid.uuid4()
+    key = f"derived/lease-volume/{result['lease_id']}/{run_id}.json"
+    put_private_json(key, payload)
+    summary = {"lease_cut_m3": result["zones"]["lease"]["cut_m3"], "lease_cut_unc_m3": result["zones"]["lease"]["cut_unc_m3"],
+               "ring_cut_m3": result["zones"]["ring"]["cut_m3"], "ring_cut_unc_m3": result["zones"]["ring"]["cut_unc_m3"],
+               "before_label": f"{result['before']['label']} {result['before']['period']}",
+               "after_label": f"{result['after']['label']} {result['after']['period']}"}
+    with cursor() as cur:
+        cur.execute("""INSERT INTO lease_volume_runs (run_id, lease_id, before_dem, after_dem, min_change_key,
+                         volume_version, object_key, sha256, summary, measured_by)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                       ON CONFLICT (lease_id, before_dem, after_dem, min_change_key, volume_version)
+                       DO UPDATE SET run_id=EXCLUDED.run_id, object_key=EXCLUDED.object_key, sha256=EXCLUDED.sha256,
+                         summary=EXCLUDED.summary, measured_by=EXCLUDED.measured_by, measured_at=now()
+                       RETURNING *""",
+                    (run_id, result["lease_id"], result["before"]["name"], result["after"]["name"], _min_key(min_change_m),
+                     VOLUME_VERSION, key, sha, Jsonb(summary), measured_by))
+        row = cur.fetchone()
+    result["saved"] = _run_meta(row)
+    return result
+
+
+def forget_runs_using(lease_id: str, dem_name: str) -> int:
+    """Drop saved runs that used a DEM that is being deleted."""
+    from .db import cursor
+    from .storage import remove_object
+    with cursor() as cur:
+        cur.execute("""DELETE FROM lease_volume_runs WHERE lease_id=%s AND (before_dem=%s OR after_dem=%s)
+                       RETURNING object_key""", (lease_id, dem_name, dem_name))
+        keys = [r["object_key"] for r in cur.fetchall()]
+    for k in keys:
+        try:
+            remove_object(k)
+        except Exception:
+            pass
+    return len(keys)

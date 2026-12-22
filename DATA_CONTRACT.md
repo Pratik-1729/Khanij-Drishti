@@ -389,3 +389,13 @@ patches inside the lease or ring (`id`, `zone`, `volume_m3` at full depth, `area
 **Evidence download.** `GET /cases/{case_id}/facts/{fact_id}/evidence` returns the stored evidence JSON of a
 fact (for example a terrain volume) with `Content-Disposition` and `X-Evidence-SHA256`; 404 if the fact has
 no evidence file.
+
+**Saved results (measure once).** Every successful measurement (sync, worker job, or attach-to-case) is
+saved as `derived/lease-volume/<lease_id>/<run_id>.json` in MinIO with its SHA-256 and indexed in
+`lease_volume_runs` (migration 0013), keyed by lease, before DEM, after DEM, threshold and `volume_version`.
+`/volume` and `/volume-jobs` return the saved result instead of measuring again (`/volume-jobs` answers 200
+`{cached: true, result}`); send `force: true` to measure again, which replaces the saved run. Bodies may carry
+`officer`, stored as `measured_by`. Results carry `saved: {run_id, measured_at, measured_by, sha256, summary}`.
+`GET /leases/{id}/volume-runs` lists a lease's saved runs (newest first, summaries only) and
+`GET /leases/{id}/volume-runs/{run_id}` returns one in full. Deleting a survey DEM also deletes the runs that
+used it. The screen opens on the lease's latest saved run and never measures on its own.

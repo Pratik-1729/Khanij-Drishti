@@ -210,6 +210,8 @@ class CaseFlowPostgisTests(unittest.TestCase):
         with patch.object(assets, "put_asset", side_effect=put_asset), \
              patch.object(assets, "remove_object", side_effect=lambda k: objects.pop(k, None)), \
              patch.object(storage, "get_object", side_effect=lambda k: Body(objects[k])), \
+             patch.object(storage, "put_private_json", side_effect=lambda k, p: objects.__setitem__(k, p)), \
+             patch.object(storage, "remove_object", side_effect=lambda k: objects.pop(k, None)), \
              patch.object(lease_volume, "DEM_DIR", Path("/nonexistent")):
             names = []
             for d, pit in (("2024-03-01", 0.0), ("2025-03-01", 8.0)):
@@ -235,6 +237,25 @@ class CaseFlowPostgisTests(unittest.TestCase):
                                            "2025-06-01", "Surveyor", {"crs": "EPSG:4326"})
             self.assertEqual(main.delete_survey_dem("MH-CHD-ML-101", spare["asset_id"])["deleted"], spare["asset_id"])
             self.assertNotIn(f"survey:{spare['asset_id']}", [x["name"] for x in lease_volume.available_dems(lease)])
+
+            # Saved results: measured once, reused, replaced by a forced re-measure, dropped with the DEM.
+            body = main.LeaseVolumeBody(before=names[0], after=names[1], officer="DMO Chandrapur")
+            with patch.object(lease_volume, "lease_volume", wraps=lease_volume.lease_volume) as calc:
+                first = main.lease_volume_run("MH-CHD-ML-101", body)
+                again = main.lease_volume_run("MH-CHD-ML-101", body)
+                self.assertEqual(calc.call_count, 1)
+                self.assertEqual(again["saved"]["run_id"], first["saved"]["run_id"])
+                self.assertEqual(again["zones"], first["zones"])
+                self.assertEqual(again["saved"]["measured_by"], "DMO Chandrapur")
+                cached = main.lease_volume_job("MH-CHD-ML-101", body)
+                self.assertEqual(cached.status_code, 200)
+                forced = main.lease_volume_run("MH-CHD-ML-101", body.model_copy(update={"force": True}))
+                self.assertEqual(calc.call_count, 2)
+            runs = main.lease_volume_runs("MH-CHD-ML-101")["runs"]
+            self.assertEqual([r["run_id"] for r in runs], [forced["saved"]["run_id"]])
+            self.assertEqual(main.lease_volume_saved("MH-CHD-ML-101", runs[0]["run_id"])["zones"], first["zones"])
+            self.assertEqual(lease_volume.forget_runs_using("MH-CHD-ML-101", names[0]), 1)
+            self.assertEqual(main.lease_volume_runs("MH-CHD-ML-101")["runs"], [])
 
     def test_full_flow(self):
         import hashlib

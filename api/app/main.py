@@ -943,32 +943,58 @@ def delete_survey_dem(lease_id: str, asset_id: UUID):
         raise HTTPException(409, f"{used['case_id']} fact {used['fact_id']} uses this DEM as evidence; it cannot be deleted.")
     if not asset_store.delete_lease_dem(lease_id, asset_id):
         raise HTTPException(404, "Survey DEM not found for this lease.")
-    return {"deleted": str(asset_id)}
+    forgotten = lease_volume.forget_runs_using(lease_id, name)
+    return {"deleted": str(asset_id), "saved_results_removed": forgotten}
 
 
 class LeaseVolumeBody(BaseModel):
     before: str
     after: str
     min_change_m: Optional[float] = None
+    force: bool = False          # measure again even if a saved result exists
+    officer: Optional[str] = None
 
 
-@app.post("/leases/{lease_id}/volume", summary="Cut/fill inside a lease and its audit ring (synchronous; small DEMs)")
+@app.get("/leases/{lease_id}/volume-runs", summary="Saved volume results for a lease, newest first")
+def lease_volume_runs(lease_id: str):
+    _lease_and_ring(lease_id)
+    return {"lease_id": lease_id, "runs": lease_volume.list_runs(lease_id)}
+
+
+@app.get("/leases/{lease_id}/volume-runs/{run_id}", summary="One saved volume result (full payload)")
+def lease_volume_saved(lease_id: str, run_id: UUID):
+    result = lease_volume.get_run(lease_id, str(run_id))
+    if not result:
+        raise HTTPException(404, "Saved volume result not found.")
+    return result
+
+
+@app.post("/leases/{lease_id}/volume", summary="Cut/fill inside a lease and its audit ring (synchronous; reuses a saved result)")
 def lease_volume_run(lease_id: str, body: LeaseVolumeBody):
+    if not body.force:
+        saved = lease_volume.find_run(lease_id, body.before, body.after, body.min_change_m)
+        if saved:
+            return saved
     lease, ring = _lease_and_ring(lease_id)
     try:
-        return lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
+        result = lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
     except (lease_volume.VolumeError, TerrainInputError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    return lease_volume.save_run(result, body.min_change_m, body.officer)
 
 
 @app.post("/leases/{lease_id}/volume-jobs", status_code=202, summary="Queue lease.volume on the worker; poll /jobs/{id}")
 def lease_volume_job(lease_id: str, body: LeaseVolumeBody):
+    if not body.force:
+        saved = lease_volume.find_run(lease_id, body.before, body.after, body.min_change_m)
+        if saved:  # already measured: no job, return the saved result
+            return JSONResponse({"cached": True, "result": saved}, status_code=200)
     lease, _ = _lease_and_ring(lease_id)
     names = {d["name"] for d in lease_volume.available_dems(lease)}
     missing = [n for n in (body.before, body.after) if n not in names]
     if missing:
         raise HTTPException(422, f"Unknown elevation model for this lease: {missing[0]}")
-    params = {"lease_id": lease_id, **body.model_dump()}
+    params = {"lease_id": lease_id, **body.model_dump(exclude={"force"})}
     job_id, job_token = asset_store.create_job("lease.volume", params)
     asset_store.finish_job(job_id, "queued", 5, {"message": "Waiting for the terrain worker."})
     try:
@@ -986,11 +1012,15 @@ class TerrainFactBody(LeaseVolumeBody):
 @app.post("/cases/{case_id}/facts/terrain", summary="Recompute a lease volume and add it to a case as a proposed fact")
 def case_terrain_fact(case_id: str, body: TerrainFactBody):
     case = _flow(case_flow.get_case, case_id)
-    lease, ring = _lease_and_ring(case["lease_id"])
-    try:
-        volume = lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
-    except (lease_volume.VolumeError, TerrainInputError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+    volume = lease_volume.find_run(case["lease_id"], body.before, body.after, body.min_change_m)
+    if not volume:  # never trust client numbers: use the server's saved result or measure now
+        lease, ring = _lease_and_ring(case["lease_id"])
+        try:
+            volume = lease_volume.lease_volume(lease, ring, body.before, body.after, body.min_change_m)
+        except (lease_volume.VolumeError, TerrainInputError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        volume = lease_volume.save_run(volume, body.min_change_m, body.officer)
+    volume = {k: v for k, v in volume.items() if k != "saved"}
     return _flow(case_flow.add_terrain_fact, case_id, body.officer, volume)
 
 

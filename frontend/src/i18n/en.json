@@ -536,5 +536,9 @@
   "sys_cancel_requested": "Cancel requested",
   "sys_refresh_job": "Refresh job",
   "sys_retry_failed": "Retry failed job",
-  "mv_months": "months apart"
+  "mv_months": "months apart",
+  "mv_show_saved": "Show saved result",
+  "mv_saved_runs": "Saved results",
+  "mv_saved_result": "Saved result:",
+  "mv_measure_again": "Measure again"
 }

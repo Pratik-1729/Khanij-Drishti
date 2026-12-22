@@ -536,5 +536,9 @@
   "sys_cancel_requested": "रद्द करण्याची विनंती केली",
   "sys_refresh_job": "काम रीफ्रेश करा",
   "sys_retry_failed": "अयशस्वी काम पुन्हा चालवा",
-  "mv_months": "महिन्यांचे अंतर"
+  "mv_months": "महिन्यांचे अंतर",
+  "mv_show_saved": "जतन केलेला निकाल दाखवा",
+  "mv_saved_runs": "जतन केलेले निकाल",
+  "mv_saved_result": "जतन केलेला निकाल:",
+  "mv_measure_again": "पुन्हा मोजा"
 }

@@ -110,7 +110,13 @@ export interface LeaseVolume {
   pixel_area_m2: number; crs: string; bias_m: number; sigma_m: number; sigma_source: string; stable_cells: number; min_change_m: number;
   zones: { lease: VolumeZone; ring: VolumeZone }; formulas: Record<string, string>; vintage_note: string; sources: string[];
   simulated_lease: boolean; terrain: TerrainAnalysis; patches: CutPatch[];
+  saved?: SavedVolumeRun;
 }
+/** A stored volume result; the same lease and DEM pair is not measured again unless forced. */
+export interface SavedVolumeRun { run_id: string; before: string; after: string; min_change_m: number | null; volume_version: string;
+  sha256: string; measured_by: string | null; measured_at: string;
+  summary: { lease_cut_m3: number; lease_cut_unc_m3: number; ring_cut_m3: number; ring_cut_unc_m3: number; before_label: string; after_label: string } }
+type VolumeBody = { before: string; after: string; min_change_m?: number | null; force?: boolean; officer?: string }
 export interface CaseSummary { case_id: string; lease_id: string; status: string }
 
 export interface ReconMonth {
@@ -150,10 +156,12 @@ export const leaseApi = {
   reconciliation: (id: string, start?: string, end?: string) => get<Reconciliation>(`/leases/${encodeURIComponent(id)}/reconciliation`, { start, end }),
   openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
   dems: (id: string) => get<{ lease_id: string; aoi_id: string; dems: StoredDem[]; vintage_note: string }>(`/leases/${encodeURIComponent(id)}/dems`),
-  volume: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
+  volume: (id: string, body: VolumeBody) =>
     send<LeaseVolume>('POST', `/leases/${encodeURIComponent(id)}/volume`, body),
-  volumeJob: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
-    send<{ job_id: string; job_access_token: string }>('POST', `/leases/${encodeURIComponent(id)}/volume-jobs`, body),
+  volumeJob: (id: string, body: VolumeBody) =>
+    send<{ job_id: string; job_access_token: string } | { cached: true; result: LeaseVolume }>('POST', `/leases/${encodeURIComponent(id)}/volume-jobs`, body),
+  volumeRuns: (id: string) => get<{ lease_id: string; runs: SavedVolumeRun[] }>(`/leases/${encodeURIComponent(id)}/volume-runs`),
+  volumeRun: (id: string, runId: string) => get<LeaseVolume>(`/leases/${encodeURIComponent(id)}/volume-runs/${runId}`),
   uploadSurveyDem: async (id: string, file: File, surveyDate: string, officer: string) => {
     const form = new FormData();
     form.append('dem', file); form.append('survey_date', surveyDate); form.append('officer', officer);

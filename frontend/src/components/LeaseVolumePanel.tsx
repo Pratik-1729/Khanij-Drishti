@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Crosshair, FileCheck2, FileUp, FolderOpen, LoaderCircle, Ruler, Trash2 } from 'lucide-react';
+import { Crosshair, FileCheck2, FileUp, FolderOpen, History, LoaderCircle, RotateCcw, Ruler, Trash2 } from 'lucide-react';
 import type { MultiPolygon, Polygon } from 'geojson';
-import { BASE, caseApi, leaseApi, type CaseListItem, type LeaseVolume, type StoredDem, type VolumeZone } from '../api';
+import { BASE, caseApi, leaseApi, type CaseListItem, type LeaseVolume, type SavedVolumeRun, type StoredDem, type VolumeZone } from '../api';
 import { useI18n } from '../i18n';
 import { Button } from './ui/Button';
 import { SimTag } from './leaseShared';
 import type { TerrainOutline } from './CesiumTerrainView';
 
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const m3k = (v: number) => (v / 1000).toLocaleString('en-IN', { maximumFractionDigits: v < 10000 ? 1 : 0 });
 const haOf = (m2: number) => (m2 / 10000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
 
@@ -30,9 +31,14 @@ function defaultPair(dems: StoredDem[]): [string, string] | null {
 }
 
 /** Run lease.volume on the worker and poll it; fall back to the synchronous endpoint if the queue is down. */
-async function runVolume(leaseId: string, body: { before: string; after: string }, onProgress: (p: number, s: string) => void): Promise<LeaseVolume> {
+async function runVolume(leaseId: string, body: { before: string; after: string; force?: boolean; officer?: string },
+  onProgress: (p: number, s: string) => void): Promise<LeaseVolume> {
   let job: { job_id: string; job_access_token: string };
-  try { job = await leaseApi.volumeJob(leaseId, body); } catch (e) {
+  try {
+    const r = await leaseApi.volumeJob(leaseId, body);
+    if ('cached' in r) return r.result;  // measured before: the server returns the saved result
+    job = r;
+  } catch (e) {
     if ((e as { status?: number }).status === 503) { onProgress(50, 'sync'); return leaseApi.volume(leaseId, body); }
     throw e;
   }
@@ -75,6 +81,7 @@ export function LeaseVolumePanel({ leaseId, officer, theme, onLease, onResult, o
   const [file, setFile] = useState<File | null>(null);
   const [surveyDate, setSurveyDate] = useState('');
   const [reload, setReload] = useState(0);
+  const [runs, setRuns] = useState<SavedVolumeRun[]>([]);
 
   useEffect(() => { leaseApi.leases().then((fc) => setLeaseIds(fc.features.map((f) => f.properties.lease_id).sort())).catch(() => {}); }, []);
 
@@ -89,15 +96,15 @@ export function LeaseVolumePanel({ leaseId, officer, theme, onLease, onResult, o
         { id: 'lease', rings: rings(d.lease.geometry), color: cssVar('--lease-line', '#176B62') },
       ]);
     }).catch(() => {});
-    leaseApi.dems(leaseId).then((r) => {
+    // Open on the lease's latest saved result; never measure automatically.
+    Promise.all([leaseApi.dems(leaseId), leaseApi.volumeRuns(leaseId).catch(() => ({ runs: [] as SavedVolumeRun[] }))]).then(([r, saved]) => {
       if (!live) return;
-      setDems(r.dems);
-      const pair = defaultPair(r.dems);
-      if (pair) {
-        const [b, a] = pair;
-        setBefore(b); setAfter(a);
-        if (!reload) void measure(b, a);
-      }
+      setDems(r.dems); setRuns(saved.runs);
+      const names = new Set(r.dems.map((d) => d.name));
+      const latest = saved.runs.find((x) => names.has(x.before) && names.has(x.after));
+      const pair: [string, string] | null = latest ? [latest.before, latest.after] : defaultPair(r.dems);
+      if (pair) { setBefore(pair[0]); setAfter(pair[1]); }
+      if (latest && !reload) void openRun(latest.run_id);
     }).catch((e) => live && setError(String(e.message ?? e)));
     caseApi.cases().then((all) => {
       if (!live) return;
@@ -108,12 +115,22 @@ export function LeaseVolumePanel({ leaseId, officer, theme, onLease, onResult, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaseId, theme, reload]);
 
-  async function measure(b = before, a = after) {
+  async function openRun(runId: string) {
+    if (!leaseId) return;
+    setBusy(true); setError(''); setAttachMsg('');
+    try {
+      const v = await leaseApi.volumeRun(leaseId, runId);
+      setBefore(v.before.name); setAfter(v.after.name); setVolume(v); onResult(v);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
+  async function measure(b = before, a = after, force = false) {
     if (!leaseId || !b || !a) return;
     setBusy(true); setError(''); setAttachMsg(''); setProgress({ p: 0, s: 'queued' });
     try {
-      const v = await runVolume(leaseId, { before: b, after: a }, (p, st) => setProgress({ p, s: st }));
+      const v = await runVolume(leaseId, { before: b, after: a, force, officer }, (p, st) => setProgress({ p, s: st }));
       setVolume(v); onResult(v);
+      leaseApi.volumeRuns(leaseId).then((r) => setRuns(r.runs)).catch(() => {});
     } catch (e) {
       setVolume(null); onResult(null); setError(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); setProgress(null); }
@@ -160,6 +177,7 @@ export function LeaseVolumePanel({ leaseId, officer, theme, onLease, onResult, o
     return !!b && !!a && b.name !== a.name && b.end_year <= a.end_year;
   }, [dems, before, after]);
 
+  const savedForPair = runs.some((r) => r.before === before && r.after === after && r.min_change_m === null);
   const optLabel = (d: StoredDem) => d.source === 'survey' ? `${t('mv_survey')} · ${d.period} · ${d.filename ?? ''}` : `${d.label} · ${d.period}`;
   const surveys = (dems ?? []).filter((d) => d.source === 'survey');
   const onlyGlobal = !!volume && volume.before.source === 'stored' && volume.after.source === 'stored';
@@ -216,9 +234,18 @@ export function LeaseVolumePanel({ leaseId, officer, theme, onLease, onResult, o
         {dems.some((d) => d.source === 'stored' && (d.name === before || d.name === after))
           && <p className="mv-note vintage"><b>{t('mv_vintage_title')}</b> {t('mv_vintage_note')}</p>}
         <Button variant="primary" disabled={busy || !pairOk} onClick={() => void measure()}>
-          {busy ? <LoaderCircle className="terrain-loader-icon" size={15} /> : <Ruler size={15} />}{busy ? t('mv_measuring') : t('measure_volume')}
+          {busy ? <LoaderCircle className="terrain-loader-icon" size={15} /> : savedForPair ? <History size={15} /> : <Ruler size={15} />}
+          {busy ? t('mv_measuring') : savedForPair ? t('mv_show_saved') : t('measure_volume')}
         </Button>
       </>}
+      {leaseId && runs.length > 0 && <details className="mv-runs" open={runs.length > 1}>
+        <summary>{t('mv_saved_runs')} ({runs.length})</summary>
+        <ul>{runs.map((r) => <li key={r.run_id}>
+          <button type="button" disabled={busy} aria-current={volume?.saved?.run_id === r.run_id || undefined} onClick={() => void openRun(r.run_id)}>
+            <span>{r.summary.before_label} → {r.summary.after_label}</span>
+            <small>{t('mv_zone_lease')}: {m3k(r.summary.lease_cut_m3)} ± {m3k(r.summary.lease_cut_unc_m3)} {t('mv_unit')} · {when(r.measured_at)}</small>
+          </button></li>)}</ul>
+      </details>}
       {progress && <div className="mv-progress" role="status" aria-live="polite">
         <div><span>{t(`mv_job_${progress.s}` as never) || progress.s}</span><b>{progress.p}%</b></div>
         <progress max={100} value={progress.p} aria-label={t('mv_progress')} />
@@ -228,6 +255,12 @@ export function LeaseVolumePanel({ leaseId, officer, theme, onLease, onResult, o
 
     {volume && <section className="terrain-panel-section mv-section" aria-live="polite">
       <div className="terrain-panel-section-title"><span>02</span><b>{t('mv_results')}</b></div>
+      {volume.saved && <div className="mv-saved" role="status">
+        <History size={14} aria-hidden />
+        <span><b>{t('mv_saved_result')}</b> {when(volume.saved.measured_at)}{volume.saved.measured_by ? ` · ${volume.saved.measured_by}` : ''}</span>
+        <Button variant="ghost" disabled={busy} onClick={() => void measure(volume.before.name, volume.after.name, true)}>
+          <RotateCcw size={13} /> {t('mv_measure_again')}</Button>
+      </div>}
       <p className="mv-meta">{volume.before.label} {volume.before.period} → {volume.after.label} {volume.after.period}
         {' · '}{(volume.days_between ?? 366) < 365 ? `${Math.max(1, Math.round((volume.days_between ?? 0) / 30.4))} ${t('mv_months')}` : `${volume.years_between} ${t('mv_years')}`}</p>
       <table className="mv-table">
