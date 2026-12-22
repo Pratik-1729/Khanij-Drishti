@@ -39,6 +39,7 @@ from .queueing import JobEnvelope, publish_envelope
 async def lifespan(_app):
     pool.open(wait=True, timeout=30)
     apply_migrations()
+    _sync_reference_leases()
     last_error = None
     for attempt in range(30):
         try:
@@ -55,6 +56,18 @@ async def lifespan(_app):
 
 
 logger = logging.getLogger("khanijdrishti.api")
+
+
+def _sync_reference_leases() -> None:
+    """Refill reference_leases from app/reference_leases/ and 14_app_data/leases/. A bad file must not stop the API."""
+    from .db import cursor
+    from .lease_import import sync_reference_leases
+    try:
+        with cursor() as cur:
+            n = sync_reference_leases(cur)
+        logger.info("reference leases loaded: %s", n)
+    except Exception:
+        logger.exception("Could not load reference leases")
 
 app = FastAPI(title="KhanijDrishti API", version="0.1.0", lifespan=lifespan,
               description="Mining and sand enforcement POC by Jensen-vdia Energies. "
@@ -546,6 +559,15 @@ def permit_detail(permit_id: str):
                         "WHERE permit_id = %s ORDER BY month", (permit_id,)),
         "alerts": [r["alert_id"] for r in rows("SELECT alert_id FROM alerts WHERE permit_id=%s", (permit_id,))],
     }
+
+
+@app.get("/reference-leases", summary="REAL lease outlines from published documents or a DGM export")
+def reference_leases(aoi: Optional[str] = None, district: Optional[str] = None):
+    """Outlines with their `boundary_quality`: surveyed, digitised, or published_extent (only the bounding
+    latitude/longitude range is published, so the rectangle is larger than the lease). Reference only: the
+    reconciliation and halt workflow runs on the SIMULATED leases."""
+    where, params = _where({"aoi_id": aoi, "district": district})
+    return feature_collection("SELECT * FROM reference_leases", where, params, "ORDER BY lease_id")
 
 
 @app.get("/leases", summary="Major-mineral mining lease polygons (SIMULATED)")

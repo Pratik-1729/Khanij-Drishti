@@ -68,6 +68,7 @@
 .geo-legend i { display:inline-block; width:14px; height:9px; border-radius:2px; }
 .geo-legend .lg-lease { border:2px solid var(--lease-line); background:color-mix(in srgb,var(--lease-line) 10%,transparent); }
 .geo-legend .lg-ring { border:1.5px dashed var(--muted-foreground); }
+.geo-legend .lg-real { border:2px dotted var(--foreground); }
 .geo-legend .lg-out { border:1.5px dashed var(--destructive); background:color-mix(in srgb,var(--destructive) 35%,transparent); }
 .geo-legend .lg-in { border:1.5px dashed var(--info); background:color-mix(in srgb,var(--info) 30%,transparent); }
 .geo-legend .lg-mask { background:#e0302f; opacity:.75; }

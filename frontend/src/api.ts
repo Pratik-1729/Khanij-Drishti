@@ -66,6 +66,12 @@ export interface LeaseProps {
   area_ha: number; planted_scenario: string; audit_buffer_m: number; simulated: boolean;
   approved_annual_quota_t?: number;
 }
+/** REAL lease outline from a published document or a DGM export (reference only, not in the workflow). */
+export interface ReferenceLeaseProps {
+  lease_id: string; aoi_id: string | null; district: string | null; mineral: string; lessee: string | null;
+  valid_from: string | null; valid_to: string | null; area_ha_stated: number | null; area_ha_drawn: number | null;
+  boundary_quality: 'surveyed' | 'digitised' | 'published_extent'; source: string; source_url: string | null; note: string | null;
+}
 export interface AuditCandidate {
   candidate_id: string; inside_m2: number; outside_m2: number; change_score: number | null; review_status: string;
   centroid: Point;
@@ -145,6 +151,7 @@ export interface Reconciliation {
 
 export const leaseApi = {
   leases: (f: { district?: string; aoi?: string } = {}) => get<FeatureCollection<Polygon | MultiPolygon, LeaseProps>>('/leases', f),
+  referenceLeases: (district?: string) => get<FeatureCollection<Polygon | MultiPolygon, ReferenceLeaseProps>>('/reference-leases', { district }),
   lease: (id: string) => get<LeaseDetail>(`/leases/${encodeURIComponent(id)}`),
   audit: (district?: string) => get<AuditResult>('/lease-audit', { district }),
   candidates: (id: string) => get<FeatureCollection<Polygon | MultiPolygon, CandidateProps>>(`/lease-audit/${encodeURIComponent(id)}/candidates`),

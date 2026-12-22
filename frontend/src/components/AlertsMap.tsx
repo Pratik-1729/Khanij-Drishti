@@ -3,7 +3,7 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AlertTriangle, CircleDot, Clock3, FolderOpen, GitCompareArrows, Mountain, Moon, Satellite, X } from 'lucide-react';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Point, Polygon, Position } from 'geojson';
-import { api, fileUrl, leaseApi, type AlertProps, type AuditResult, type CandidateProps, type Layer, type LeaseProps, type LeaseRisk } from '../api';
+import { api, fileUrl, leaseApi, type AlertProps, type AuditResult, type CandidateProps, type Layer, type LeaseProps, type LeaseRisk, type ReferenceLeaseProps } from '../api';
 import { createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
 import { fmtCrore, fmtInt } from '../format';
 import { useI18n } from '../i18n';
@@ -48,6 +48,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
   const [basemap, setBasemap] = useState<'theme' | 'satellite'>('satellite');
   const [leases, setLeases] = useState<Fc<Polygon | MultiPolygon, LeaseProps> | null>(null);
   const [buffers, setBuffers] = useState<Record<string, Geometry>>({});
+  const [refLeases, setRefLeases] = useState<Fc<Polygon | MultiPolygon, ReferenceLeaseProps> | null>(null);
   const [risk, setRisk] = useState<Record<string, LeaseRisk>>({});
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [cands, setCands] = useState<Feature<Polygon | MultiPolygon, CandidateProps>[]>([]);
@@ -73,6 +74,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           .then((fc) => live && setCands((c) => [...c.filter((k) => !fc.features.some((n) => n.properties.candidate_id === k.properties.candidate_id && k.properties.job_id === n.properties.job_id)), ...fc.features]))
           .catch(() => undefined));
       }).catch((e) => live && setError(String(e)));
+    leaseApi.referenceLeases(d).then((fc) => live && setRefLeases(fc)).catch(() => live && setRefLeases(null));
     return () => { live = false; };
   }, [district]);
 
@@ -180,6 +182,20 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           backgroundColor: Cesium.Color.fromCssColorString(theme === 'dark' ? '#16160F' : '#FFFFFF').withAlpha(0.82), backgroundPadding: new Cesium.Cartesian2(6, 3),
           verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -4), disableDepthTestDistance: Number.POSITIVE_INFINITY } });
     }
+    // Real lease outlines (reference only): short dashes in the text colour, labelled with their quality.
+    const realC = Cesium.Color.fromCssColorString(theme === 'dark' ? '#F4F4EE' : '#1B1B14');
+    for (const f of refLeases?.features ?? []) {
+      const p = f.properties;
+      rings(f.geometry).forEach((ring, i) => v.entities.add({ id: `real:${p.lease_id}#${i}`,
+        polyline: { positions: cart(ring), width: 2, material: new Cesium.PolylineDashMaterialProperty({ color: realC, dashLength: 6, gapColor: Cesium.Color.TRANSPARENT }) } }));
+      const c = boundsOf([f.geometry], 0);
+      if (c) v.entities.add({ id: `real-label:${p.lease_id}`, position: Cesium.Cartesian3.fromDegrees(c[0], c[3]),
+        label: { text: `${p.lessee ?? p.lease_id} · ${t(`quality_${p.boundary_quality}`)}`, font: '600 11px system-ui, sans-serif',
+          fillColor: realC, showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString(theme === 'dark' ? '#16160F' : '#FFFFFF').withAlpha(0.82), backgroundPadding: new Cesium.Cartesian2(6, 3),
+          horizontalOrigin: Cesium.HorizontalOrigin.LEFT, verticalOrigin: Cesium.VerticalOrigin.TOP, pixelOffset: new Cesium.Cartesian2(6, 6),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+    }
     for (const [id, g] of Object.entries(buffers)) rings(g).forEach((ring, i) => v.entities.add({ id: `ring:${id}#${i}`,
       polyline: { positions: cart(ring), width: 1.5, material: new Cesium.PolylineDashMaterialProperty({ color: ringC, dashLength: 10 }) } }));
     const shownKeys = new Set(shown.map((a) => a.key));
@@ -201,16 +217,17 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
       }
     }
     v.scene.requestRender();
-  }, [ready, leases, risk, buffers, cands, shown, alerts, sel, theme]);
+  }, [ready, leases, refLeases, risk, buffers, cands, shown, alerts, sel, theme, t]);
 
   // Frame the district once its leases (or, for All, the alerts) are known.
   useEffect(() => {
     const v = viewerRef.current; if (!v || v.isDestroyed() || !leases) return;
+    const real = district ? (refLeases?.features ?? []).map((f) => f.geometry) : [];
     const pts: Geometry[] = district || !legacy?.features.length
-      ? leases.features.map((f) => f.geometry) : [...leases.features.map((f) => f.geometry), ...legacy.features.map((f) => f.geometry)];
+      ? [...leases.features.map((f) => f.geometry), ...real] : [...leases.features.map((f) => f.geometry), ...legacy.features.map((f) => f.geometry)];
     const b = boundsOf(pts, 0.15);
     if (b) v.camera.flyTo({ destination: Cesium.Rectangle.fromDegrees(...b), duration: 0.8 });
-  }, [ready, leases, legacy, district]);
+  }, [ready, leases, legacy, refLeases, district]);
 
   useEffect(() => {
     const v = viewerRef.current; if (!v || v.isDestroyed() || !cur) return;
@@ -287,6 +304,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           <span><i className="lg-risk medium" />{t('risk_medium')}</span>
           <span><i className="lg-lease" />{t('lease_boundary')} <SimTag /></span>
           <span><i className="lg-ring" />{t('audit_ring')}</span>
+          {!!refLeases?.features.length && <span title={t('real_lease_hint')}><i className="lg-real" />{t('real_lease_outline')}</span>}
           <span><i className="lg-out" />{t('change_outside')}</span>
           <span><i className="lg-in" />{t('change_inside')}</span>
           <span><i className="lg-dot" />{t('earlier_alert')}</span>

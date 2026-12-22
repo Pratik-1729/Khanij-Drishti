@@ -406,3 +406,31 @@ saved as `derived/lease-volume/<lease_id>/<run_id>.json` in MinIO with its SHA-2
 `GET /leases/{id}/volume-runs` lists a lease's saved runs (newest first, summaries only) and
 `GET /leases/{id}/volume-runs/{run_id}` returns one in full. Deleting a survey DEM also deletes the runs that
 used it. The screen opens on the lease's latest saved run and never measures on its own.
+
+## 15. Real lease outlines (`reference_leases`, reference only)
+
+Real boundaries are kept apart from the SIMULATED `leases` table. Reconciliation, quota and the halt queue still
+run on the simulated leases, because only they have e-TP / MCDR / survey records.
+
+| Source | Where | Notes |
+|---|---|---|
+| Curated published records | `api/app/reference_leases/meta.csv` (+ `corners.csv`) | shipped in the image |
+| DGM / IBM export | `data/14_app_data/leases/reference_leases.geojson` | output of `python -m app.lease_import`; wins on the same `lease_id` |
+
+`meta.csv`: `lease_id, aoi_id, district, mineral, lessee, valid_from, valid_to, area_ha_stated, boundary_quality,
+lat_min, lat_max, lon_min, lon_max, source, source_url, note`. `corners.csv`: `lease_id, part, seq, lat, lon`
+(decimal or DMS such as `19°36'58.96"N`). KML (Placemark name = lease_id) and GeoJSON (`lease_id` property) are
+also accepted. Shapefiles: convert with `ogr2ogr -f GeoJSON -t_srs EPSG:4326`.
+
+`boundary_quality`:
+- `surveyed`: DGPS / pillar corners from the lease deed, mining plan or DGM register.
+- `digitised`: corners read off a published map (approximate).
+- `published_extent`: only the bounding lat/long range is published. The rectangle is larger than the lease,
+  so it can rule activity out of a lease, never in.
+
+The importer warns when the drawn area differs from the stated area by more than 10% (corner order or a missing
+part). The table is refilled at every API start. `GET /reference-leases?aoi=&district=` returns a GeoJSON
+FeatureCollection with `area_ha_stated`, `area_ha_drawn`, `boundary_quality`, `source`, `source_url` and `note`.
+Alerts & map draws these as dotted outlines labelled with the lessee and quality.
+
+    cd api && python -m app.lease_import --meta meta.csv --corners corners.csv --out ../data/14_app_data/leases/reference_leases.geojson
