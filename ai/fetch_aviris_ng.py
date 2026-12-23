@@ -2,12 +2,13 @@
 
     python ai/fetch_aviris_ng.py search                       # flight lines over every mining AOI (no login)
     python ai/fetch_aviris_ng.py download --aoi JH_Jharia_coal --max-per-aoi 1 --user <earthdata user>
-    python ai/fetch_aviris_ng.py download --ids ang20160210t053012
+    python ai/fetch_aviris_ng.py download --aoi MH_Chandrapur_coal --ids ang20180404t061027 --user <earthdata user>
 
 AVIRIS-NG: 425 bands, 380-2510 nm, 4-8 m pixels. NASA archives every flight line, India included, at the ORNL DAAC
 ("AVIRIS-NG L2 Surface Reflectance"). Search goes through NASA's public CMR catalogue; downloads need a free
 Earthdata account (https://urs.earthdata.nasa.gov/users/new): set EARTHDATA_TOKEN, or pass --user (password asked,
-never stored). Flight lines are 2-10 GB each, so download one at a time.
+never stored). Flight lines are 5-14 GB each, but only the rows over the AOI are fetched (HTTP range request), usually a
+fraction of that.
 
 The 2016 and 2018 India campaigns flew mostly other mining belts than the DGM Nagpur districts, so the search also
 covers the data pack's mining AOIs (Jharia and Korba coal, Joda-Barbil, Bellary-Sandur and Goa iron ore) and two
@@ -24,8 +25,6 @@ import json
 import os
 import re
 import sys
-import tarfile
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,20 +62,49 @@ def collection() -> str:
     return hits[0]["id"]
 
 
+LINE = re.compile(r"(ang\d{8}t\d{6})_corr_\w+?_img\.(bin|hdr)$")
+
+
+def coverage(g: dict, aoi: str) -> float | None:
+    """Share of the AOI box inside the granule footprint (CMR polygon), or None without shapely."""
+    try:
+        from shapely.geometry import Polygon, box as sbox
+    except ImportError:
+        return None
+    rings = [p[0] for p in g.get("polygons", [])]
+    if not rings:
+        return None
+    a = sbox(*box(aoi))
+    best = 0.0
+    for r in rings:
+        v = [float(x) for x in r.split()]
+        poly = Polygon(list(zip(v[1::2], v[0::2]))).buffer(0)
+        best = max(best, poly.intersection(a).area / a.area)
+    return best
+
+
 def search(concept: str, aoi: str) -> list[dict]:
+    """One entry per flight line: the reflectance image (.bin), its header (.hdr), size and AOI coverage."""
     import requests
     w, s, e, n = box(aoi)
     r = requests.get(f"{CMR}/granules.json", params={"collection_concept_id": concept,
-                                                     "bounding_box": f"{w},{s},{e},{n}", "page_size": 200}, timeout=60)
+                                                     "bounding_box": f"{w},{s},{e},{n}", "page_size": 500}, timeout=60)
     r.raise_for_status()
-    out = []
+    lines: dict[str, dict] = {}
     for g in r.json()["feed"]["entry"]:
-        urls = [l["href"] for l in g.get("links", []) if l["href"].startswith("https://")
-                and re.search(r"\.(tar\.gz|tgz|tar|zip|img|nc)$", l["href"])]
-        m = re.search(r"ang(\d{8})t\d{6}", g["title"])
-        out.append({"id": g["title"], "date": f"{m.group(1)[:4]}-{m.group(1)[4:6]}-{m.group(1)[6:]}" if m else "",
-                    "urls": urls, "size_mb": float(g.get("granule_size") or 0)})
-    return out
+        m = LINE.search(g["title"])
+        if not m:
+            continue                                   # skip the water-vapour (h2o) products
+        line, ext = m.groups()
+        d = lines.setdefault(line, {"id": line, "date": f"{line[3:7]}-{line[7:9]}-{line[9:11]}", "size_mb": 0.0,
+                                    "coverage": None})
+        url = next((l["href"] for l in g.get("links", []) if l["href"].startswith("https://")
+                    and l["href"].endswith("." + ext)), None)
+        d[ext] = url
+        if ext == "bin":
+            d["size_mb"] = float(g.get("granule_size") or 0)
+            d["coverage"] = coverage(g, aoi)
+    return sorted(lines.values(), key=lambda d: (-(d["coverage"] or 0), d["id"]))
 
 
 def session(user: str | None):
@@ -91,66 +119,94 @@ def session(user: str | None):
     return s
 
 
-def fetch(s, url: str, dest: Path) -> Path:
-    if dest.exists():
-        return dest
-    with s.get(url, stream=True, timeout=900) as r:
-        if r.status_code == 401:
-            sys.exit("Earthdata refused the login (401): check the token/password and that ORNL DAAC is authorised.")
-        r.raise_for_status()
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        with open(tmp, "wb") as f:
-            for chunk in r.iter_content(16 << 20):
-                f.write(chunk)
-        tmp.replace(dest)
-    return dest
+def get(s, url: str, **kw):
+    r = s.get(url, timeout=900, **kw)
+    if r.status_code == 401:
+        sys.exit("Earthdata refused the login (401): check the token/password, and approve the ORNL DAAC "
+                 "application once at https://urs.earthdata.nasa.gov (Applications > Authorized Apps).")
+    r.raise_for_status()
+    return r
 
 
-def unpack(path: Path, into: Path) -> Path | None:
-    """Return the ENVI reflectance image (the file next to its .hdr) from a download."""
-    if path.suffix in (".gz", ".tgz", ".tar"):
-        with tarfile.open(path) as t:
-            try:
-                t.extractall(into, filter="data")
-            except TypeError:                     # Python before 3.11.4 has no extraction filter
-                t.extractall(into)
-    elif path.suffix == ".zip":
-        with zipfile.ZipFile(path) as z:
-            z.extractall(into)
-    elif path.suffix in (".img", ".nc"):
-        return path
-    imgs = [h.with_suffix("") for h in into.rglob("*.hdr") if re.search(r"(rfl|corr)", h.name, re.I)]
-    imgs = [i if i.exists() else i.with_suffix(".img") for i in imgs]
-    return next((i for i in imgs if i.exists()), None)
+def header(text: str) -> dict:
+    h = {}
+    for k, v in re.findall(r"^\s*([\w ]+?)\s*=\s*(\{[^}]*\}|[^\n]*)", text, re.M):
+        h[k.strip().lower()] = v.strip()
+    return h
 
 
-def clip(img: Path, aoi: str, out_dir: Path, gid: str, date: str) -> Path | None:
+def download_line(s, line: dict, aoi: str, out_dir: Path) -> Path | None:
+    """Fetch only the image rows over the AOI (HTTP range request on the BIL file) and write a GeoTIFF."""
     import numpy as np
     import rasterio
     from rasterio.warp import transform_bounds
-    from rasterio.windows import Window, from_bounds
 
-    with rasterio.open(img) as src:
-        w, s, e, n = transform_bounds("EPSG:4326", src.crs, *box(aoi))
-        win = from_bounds(w, s, e, n, src.transform).round_offsets().round_lengths()
-        try:
-            win = win.intersection(Window(0, 0, src.width, src.height))
-        except rasterio.errors.WindowError:
-            return None
-        data = src.read(window=win).astype(np.float32)
-        tags = src.tags(ns="ENVI")
-        meta = src.profile | {"driver": "GTiff", "dtype": "float32", "height": data.shape[1], "width": data.shape[2],
-                              "transform": src.window_transform(win), "compress": "deflate", "tiled": True,
-                              "interleave": "band", "nodata": -9999.0}
-    nums = lambda k: [float(x) for x in re.findall(r"[-\d.]+", tags.get(k, ""))]
-    out_dir.mkdir(parents=True, exist_ok=True)
-    tif = out_dir / f"AVNG_{date}_{gid}.tif"
-    with rasterio.open(tif, "w", **meta) as d:
-        d.write(data)
-        d.update_tags(source=gid, sensor="AVIRIS-NG", product="L2 surface reflectance")
+    raw = out_dir / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    text = get(s, line["hdr"]).text
+    h = header(text)
+    samples, nlines, bands = int(h["samples"]), int(h["lines"]), int(h["bands"])
+    if h.get("interleave", "").lower() != "bil" or h.get("data type") != "4":
+        sys.exit(f"{line['id']}: expected float32 BIL, got interleave={h.get('interleave')} type={h.get('data type')}")
+    off = int(h.get("header offset", 0))
+    nums = lambda k: [float(x) for x in re.findall(r"[-\d.]+", h.get(k, ""))]
+
+    # Let GDAL read the georeferencing (ENVI map info may be rotated): a 1-row stand-in file with the same header.
+    stub = raw / f"{line['id']}_stub.bin"
+    stub.with_suffix(".hdr").write_text(re.sub(r"(?m)^\s*lines\s*=.*$", "lines = 1", text), encoding="utf-8")
+    stub.write_bytes(b"\0" * (off + samples * bands * 4))
+    with rasterio.open(stub) as st:
+        T, crs = st.transform, st.crs
+    w, so, e, n = transform_bounds("EPSG:4326", crs, *box(aoi))
+    inv = ~T
+    cols, rows = zip(*[inv * (x, y) for x in (w, e) for y in (so, n)])
+    c0, c1 = max(0, int(min(cols))), min(samples, int(max(cols)) + 1)
+    r0, r1 = max(0, int(min(rows))), min(nlines, int(max(rows)) + 1)
+    if c0 >= c1 or r0 >= r1:
+        print(f"    {line['id']}: does not cross the AOI box")
+        return None
+    row_bytes = samples * bands * 4
+    mb = (r1 - r0) * row_bytes / 1e6
+    print(f"    reading rows {r0}-{r1} of {nlines}, columns {c0}-{c1} of {samples} (about {mb:,.0f} MB)")
+
+    tif = out_dir / f"AVNG_{line['date']}_{line['id']}.tif"
+    profile = {"driver": "GTiff", "dtype": "float32", "count": bands, "width": c1 - c0, "height": r1 - r0,
+               "crs": crs, "transform": T * rasterio.Affine.translation(c0, r0), "nodata": -9999.0,
+               "compress": "deflate", "predictor": 3, "tiled": True, "interleave": "band", "BIGTIFF": "IF_SAFER"}
+    rng = f"bytes={off + r0 * row_bytes}-{off + r1 * row_bytes - 1}"
+    strip, done = 64, 0
+    with get(s, line["bin"], headers={"Range": rng}, stream=True) as r, rasterio.open(tif, "w", **profile) as dst:
+        if r.status_code != 206:
+            print("    server ignored the range request: streaming the whole file, this will take longer")
+            skip = off + r0 * row_bytes
+        else:
+            skip = 0
+        it = r.iter_content(1 << 20)
+        buf = bytearray()
+        row = r0
+        while row < r1:
+            need = skip + min(strip, r1 - row) * row_bytes
+            while len(buf) < need:
+                chunk = next(it, None)
+                if chunk is None:
+                    sys.exit("    download ended early; run the command again")
+                buf += chunk
+            k = min(strip, r1 - row)
+            a = np.frombuffer(bytes(buf[skip:need]), dtype="<f4").reshape(k, bands, samples)[:, :, c0:c1]
+            del buf[:need]
+            skip = 0
+            dst.write(np.ascontiguousarray(a.transpose(1, 0, 2)),
+                      window=rasterio.windows.Window(0, row - r0, c1 - c0, k))
+            row += k
+            done += k
+            print(f"\r    {100 * done / (r1 - r0):5.1f}%", end="", flush=True)
+        dst.update_tags(source=line["id"], sensor="AVIRIS-NG", product="L2 surface reflectance")
+    print()
+    stub.unlink(missing_ok=True)
+    stub.with_suffix(".hdr").unlink(missing_ok=True)
     tif.with_suffix(".json").write_text(json.dumps({
-        "flight_line": gid, "aoi": aoi, "date": date, "wavelength_nm": nums("wavelength"), "fwhm_nm": nums("fwhm"),
-        "credit": "AVIRIS-NG, NASA JPL / ISRO SAC, ORNL DAAC"}, indent=1), encoding="utf-8")
+        "flight_line": line["id"], "aoi": aoi, "date": line["date"], "wavelength_nm": nums("wavelength"),
+        "fwhm_nm": nums("fwhm"), "credit": "AVIRIS-NG, NASA JPL / ISRO SAC, ORNL DAAC"}, indent=1), encoding="utf-8")
     return tif
 
 
@@ -158,7 +214,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("action", choices=["search", "download"])
     ap.add_argument("--aoi", action="append", help=f"AOI id (repeatable); default: {', '.join(MINING_AOIS)}")
-    ap.add_argument("--max-per-aoi", type=int, default=1)
+    ap.add_argument("--max-per-aoi", type=int, default=1, help="lines to download per AOI, best coverage first")
     ap.add_argument("--ids", nargs="+", help="flight lines to download (from aviris_ng_search.json)")
     ap.add_argument("--user")
     a = ap.parse_args()
@@ -174,23 +230,20 @@ def main() -> int:
         (d / "aviris_ng_search.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
         print(f"{aoi}: {len(found)} AVIRIS-NG flight line(s)")
         for g in found:
-            print(f"    {g['date']}  {g['size_mb'] / 1024:5.1f} GB  {g['id']}")
+            cov = "" if g["coverage"] is None else f"covers {100 * g['coverage']:3.0f}% of the area"
+            print(f"    {g['date']}  {g['size_mb'] / 1024:5.1f} GB full line  {cov:24s} {g['id']}")
         if a.action != "download":
             continue
-        pick = [g for g in found if any(i in g["id"] for i in a.ids)] if a.ids else found[:a.max_per_aoi]
+        pick = [g for g in found if g["id"] in a.ids] if a.ids else found[:a.max_per_aoi]
         s = s or session(a.user)
         for g in pick:
-            if not g["urls"]:
-                print(f"  {g['id']}: no download link, skipped")
+            if not (g.get("bin") and g.get("hdr")):
+                print(f"  {g['id']}: download links missing, skipped")
                 continue
-            raw = d / "raw" / g["id"]
-            raw.mkdir(parents=True, exist_ok=True)
-            print(f"  downloading {g['id']} ...")
-            got = fetch(s, g["urls"][0], raw / Path(g["urls"][0]).name)
-            img = unpack(got, raw)
-            tif = clip(img, aoi, d, g["id"], g["date"]) if img else None
-            print(f"    {'clipped: ' + tif.name if tif else 'no reflectance image over the AOI box'}")
-            print(f"    raw download kept in {raw} (delete it by hand to free space)")
+            print(f"  {g['id']} ({g['date']}):")
+            tif = download_line(s, g, aoi, d)
+            if tif:
+                print(f"    saved {tif.relative_to(ROOT)}")
     return 0
 
 
