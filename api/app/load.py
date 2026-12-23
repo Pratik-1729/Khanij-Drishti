@@ -21,7 +21,7 @@ import psycopg
 
 from .aois import AOIS, bbox
 from .config import APP_DATA_DIR, DATA_DIR, DATABASE_URL, SYNTH_DIR
-from .lease_import import demo_districts, in_demo, sync_real_leases
+from .lease_import import demo_districts, in_demo, simulated_allowed, sync_real_leases
 from .leases import lease_features
 
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -85,7 +85,9 @@ def load_permits(cur):
 
 def load_leases(cur):
     """SIMULATED major-mineral leases, generated in code (app/leases.py), not read from the data pack."""
-    feats = [f for f in lease_features() if in_demo(f["properties"]["district"])]
+    # REAL_LEASE_DISTRICTS: there, real mine outlines (below) replace the simulated leases.
+    feats = [f for f in lease_features() if in_demo(f["properties"]["district"])
+             and simulated_allowed(f["properties"]["district"])]
     for f in feats:
         p = f["properties"]
         cur.execute(

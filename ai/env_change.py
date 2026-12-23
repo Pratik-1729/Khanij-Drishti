@@ -21,7 +21,7 @@ from scipy.ndimage import label
 from shapely.geometry import shape
 
 import common as c
-from app.lease_import import bundled_features
+from app.lease_import import bundled_features, footprint_features
 from app.leases import lease_features
 
 RING_M, MIN_HA = 500, 0.5
@@ -64,7 +64,11 @@ def site_change(site):
 def main():
     out, sites = [], {}
     have = {a for a in c.SITES if (c.DATA / "07_landcover_water" / f"{a}_ESA_WorldCover_2021.tif").is_file()}
-    leases = [f for f in lease_features() + bundled_features()[0] if f["properties"].get("aoi_id") in have]
+    real = bundled_features()[0]
+    prints = footprint_features(real)            # REAL_LEASE_DISTRICTS: mapped mine outlines as real leases
+    ids = {f["properties"]["lease_id"] for f in prints}
+    real = [f for f in real if f["properties"]["lease_id"] not in ids] + prints
+    leases = [f for f in lease_features() + real if f["properties"].get("aoi_id") in have]
     every = gpd.GeoSeries([shape(f["geometry"]) for f in leases], crs=4326)
     for f in leases:
         p = f["properties"]

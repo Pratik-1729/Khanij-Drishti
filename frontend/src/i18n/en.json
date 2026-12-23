@@ -608,7 +608,7 @@
   "liss4_credit": "LISS-IV 5 m © NRSC/ISRO (Bhoonidhi), false colour: vegetation red",
   "liss4_mask_note": "The change mask and candidates come from the Sentinel-2 run. LISS-IV is for checking them by eye; its dates differ from the run.",
   "real_lease_tag": "Real lease",
-  "real_lease_tag_hint": "Boundary from a published document, not a surveyed lease deed",
+  "real_lease_tag_hint": "Real mine. Outline from a published document or OpenStreetMap, not a surveyed lease deed",
   "validity_unknown": "validity not published",
   "real_lease_audit_note": "Real lease: boundary checked for change only. Dispatch, weighbridge and MCDR records are not connected, so it is not reconciled or scored.",
   "real_lease_no_case": "Cases need dispatch records, which are not connected for real leases yet",
@@ -795,5 +795,6 @@
   "drape_height": "Height colours",
   "height_x": "Height ×",
   "height_credit": "Height: global 30 m DEM (AWS Terrain Tiles)",
-  "lease3d_note": "Relief comes from a global ~30 m elevation model, so pits smaller than a few pixels show as shallow dips. Use Measure volume for depth and tonnes."
+  "lease3d_note": "Relief comes from a global ~30 m elevation model, so pits smaller than a few pixels show as shallow dips. Use Measure volume for depth and tonnes.",
+  "quality_mine_footprint": "mapped mine outline (OSM), not the legal boundary"
 }

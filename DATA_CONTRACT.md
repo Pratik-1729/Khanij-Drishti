@@ -431,6 +431,17 @@ attic snapshot). `GET /osm-mines?district=&aoi=&date=` serves the latest (or nam
 outlines that differ from the earliest snapshot. Drawn on Alerts & map as dotted slate lines. Volunteer-mapped mine
 extent, ODbL; never a lease boundary.
 
+Real mine outlines as leases (`REAL_LEASE_DISTRICTS`, compose default `Chandrapur,Nagpur`): in those districts the
+SIMULATED leases are not loaded. Instead every OSM `quarry` of at least 2 ha in the latest snapshot becomes a real
+lease (`simulated=false`, `boundary_quality=mine_footprint`, `source_url` = the OSM way). Ids: a named mine that
+matches a published record keeps that id, lessee and stated area (Bhatadi: `MH-CHD-BHATADI-WCL`, now drawn from the
+mapped outline instead of the published box); other named mines `MH-<DIS>-<NAME>-OSM`; unnamed ones
+`MH-<DIS>-OSM-W<way>` with lessee "Lessee not published". `mine_footprint` is the mapped extent of digging, not the
+legal lease: change "outside" it means outside the mapped pit, which the flying squad checks on the ground. These
+leases get change, boundary, volume and environment (`ai/env_change.py` measures them too), never reconciliation,
+risk or a halt; the halt walkthrough runs on Gadchiroli, which keeps its simulated leases and records.
+Unset `REAL_LEASE_DISTRICTS` (tests do) to bring the simulated leases back everywhere.
+
 | Source | Where | Notes |
 |---|---|---|
 | Curated published records | `api/app/reference_leases/meta.csv` (+ `corners.csv`) | shipped in the image |
@@ -446,6 +457,7 @@ also accepted. Shapefiles: convert with `ogr2ogr -f GeoJSON -t_srs EPSG:4326`.
 - `digitised`: corners read off a published map (approximate).
 - `published_extent`: only the bounding lat/long range is published. The rectangle is larger than the lease,
   so it can rule activity out of a lease, never in.
+- `mine_footprint` (leases table only): the OpenStreetMap outline of the pit, see above.
 
 The importer warns when the drawn area differs from the stated area by more than 10% (corner order or a missing
 part). The table is refilled at every API start. `GET /reference-leases?aoi=&district=` returns a GeoJSON

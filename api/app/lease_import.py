@@ -280,11 +280,92 @@ def in_demo(district: str | None) -> bool:
     return keep is None or (district or "").lower() in keep
 
 
+def real_lease_districts() -> set[str]:
+    """REAL_LEASE_DISTRICTS (comma-separated) lists districts where real mine outlines replace the SIMULATED
+    leases. Unset means none (the tests rely on that): every district keeps its simulated leases."""
+    raw = os.environ.get("REAL_LEASE_DISTRICTS", "").strip()
+    return {d.strip().lower() for d in raw.split(",") if d.strip()}
+
+
+def simulated_allowed(district: str | None) -> bool:
+    return (district or "").lower() not in real_lease_districts()
+
+
+FOOTPRINT_MIN_HA = 2.0
+_MINERAL = {"MH_Chandrapur_coal": "coal", "MH_Nagpur_manganese": "manganese ore",
+            "MH_Surjagarh_Gadchiroli_iron": "iron ore"}
+_SHORT = {"Chandrapur": "CHD", "Nagpur": "NGP", "Gadchiroli": "GAD"}
+
+
+def footprint_features(published: list[dict] | None = None) -> list[dict]:
+    """Mapped mine outlines (OpenStreetMap, ai/fetch_osm_mines.py) used as REAL leases in REAL_LEASE_DISTRICTS.
+    Only open pits (kind quarry) of at least FOOTPRINT_MIN_HA. They show where digging is mapped, not the legal
+    lease boundary, so boundary_quality is "mine_footprint". A named mine that matches a published lease record
+    (e.g. Bhatadi) keeps that record's id, lessee and stated area and takes the mapped outline instead of the box."""
+    from .aois import AOIS
+    from .config import APP_DATA_DIR
+    wanted = real_lease_districts()
+    if not wanted:
+        return []
+    by_name = {}
+    for f in published or []:
+        p = f["properties"]
+        key = p["lease_id"].split("-")[2].lower() if p["lease_id"].count("-") >= 3 else ""
+        if key:
+            by_name[key] = p
+    out = []
+    for aoi, meta in AOIS.items():
+        if meta["district"].lower() not in wanted:
+            continue
+        files = sorted((APP_DATA_DIR / "osm_mines" / aoi).glob("osm_mines_*.geojson"))
+        if not files:
+            continue
+        for f in json.loads(files[-1].read_text(encoding="utf-8")).get("features", []):
+            p, g = f["properties"], f.get("geometry")
+            if p.get("kind") != "quarry" or not g or g["type"] not in ("Polygon", "MultiPolygon"):
+                continue
+            polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+            drawn = round(polygon_area_ha(polys), 2)
+            if drawn < FOOTPRINT_MIN_HA:
+                continue
+            way = p["osm_id"]
+            name = (p.get("name") or "").strip()
+            word = name.split()[0].lower() if name else ""
+            pub = by_name.get(word)
+            short = _SHORT.get(meta["district"], meta["district"][:3].upper())
+            if pub:
+                lid = pub["lease_id"]
+            elif name:
+                lid = f"MH-{short}-{re.sub(r'[^A-Z0-9]+', '', word.upper())}-OSM"
+            else:
+                lid = f"MH-{short}-OSM-{way.upper()}"
+            src = (f"OpenStreetMap mine outline, way {way}, as of {p.get('as_of')} "
+                   f"(ODbL, (c) OpenStreetMap contributors)")
+            note = ("Mapped extent of the mine, not the legal lease boundary. "
+                    + (f"Published record: {pub.get('source')}. " if pub else "")
+                    + ("" if name else "Unnamed quarry in OpenStreetMap; lessee not published. "))
+            out.append({"type": "Feature", "geometry": {"type": "MultiPolygon", "coordinates": polys},
+                        "properties": {
+                            "lease_id": lid, "aoi_id": aoi, "district": meta["district"], "state": meta["state"],
+                            "mineral": (pub or {}).get("mineral") or _MINERAL.get(aoi, p.get("resource") or "unknown"),
+                            "lessee": (pub or {}).get("lessee") or p.get("operator") or "Lessee not published",
+                            "name": name or None,
+                            "valid_from": (pub or {}).get("valid_from"), "valid_to": (pub or {}).get("valid_to"),
+                            "area_ha_stated": (pub or {}).get("area_ha_stated"), "area_ha_drawn": drawn,
+                            "area_diff_pct": None, "boundary_quality": "mine_footprint", "source": src,
+                            "source_url": f"https://www.openstreetmap.org/way/{way[1:]}",
+                            "note": note.strip(), "simulated": False}})
+    return out
+
+
 def sync_real_leases(cur) -> int:
     """Upsert the real leases that have an outline into the `leases` table, so Lease audit, Change review and
     Measure volume can check them like the simulated ones (simulated=false). Real leases have no connected
     dispatch records, so reconciliation, risk and the halt queue skip them. Needs migration 0015. Idempotent."""
     feats, _ = bundled_features()
+    prints = footprint_features(feats)
+    ids = {f["properties"]["lease_id"] for f in prints}
+    feats = [f for f in feats if f["properties"]["lease_id"] not in ids] + prints
     n = 0
     for f in feats:
         p = f["properties"]

@@ -4,8 +4,9 @@
 1. Make sure the seed tables are loaded.
 2. Run change detection for each demo district (same-season Sentinel-2 pairs in PAIRS) unless a run exists.
 3. Raise lease alerts and spread them over the guided flow so every role's inbox has one to open:
-   CHD-101 stays with the mining officer, CHD-103 waits for the flying squad, CHD-102 waits for the
-   Collector, and the quietest remaining alert is closed as no issue (Collector oversight tab).
+   GAD-202 stays with the mining officer, a real Chandrapur mine waits for the flying squad, GAD-201 waits
+   for the Collector, and the quietest remaining alert is closed as no issue (Collector oversight tab).
+   Chandrapur and Nagpur use real mine outlines (REAL_LEASE_DISTRICTS) with no records, so halts run on Gadchiroli.
    Halt recommendations stay pending: the Collector approves one live in the demo.
 4. Call every endpoint the demo uses and save the executive report PDFs under data/demo/.
 """
@@ -103,19 +104,29 @@ def act(alert_id: str, action: str, actor: str, note: str) -> dict:
 
 
 def stage_demo_alerts() -> None:
-    """Move fresh alerts (still with the officer, no answers yet) to one stage each. Re-runs leave them alone."""
+    """Move fresh alerts (still with the officer, no answers yet) to one stage each. Re-runs leave them alone.
+    Chandrapur and Nagpur use REAL mine outlines with no records, so the halt walkthrough runs on Gadchiroli
+    (simulated records): GAD-202 stays with the officer, a real Chandrapur mine with change outside its outline
+    goes to the flying squad, GAD-201 (under-declared) waits for the Collector."""
     alerts = call("GET", "/lease-alerts")
     fresh = {a["lease_id"]: a for a in alerts if a["stage"] == "officer_review" and not a.get("has_field_report")}
     staged = {a["stage"] for a in alerts}
-    if "field_check" not in staged and "MH-CHD-ML-103" in fresh:
-        act(fresh.pop("MH-CHD-ML-103")["alert_id"], "send_to_squad", "Mining Officer",
-            "Satellite shows digging after the lease expired. Check whether the pit is still worked.")
-    if "awaiting_collector" not in staged and "MH-CHD-ML-102" in fresh:
-        act(fresh.pop("MH-CHD-ML-102")["alert_id"], "recommend_halt", "Mining Officer",
-            "Dispatches are over the approved quota for the period. Recommend a halt pending inquiry.")
+    keep = "MH-GAD-ML-202"
+    if "field_check" not in staged:
+        real = sorted((a for a in fresh.values() if not a["reason"].get("simulated", True)
+                       and "-CHD-" in a["lease_id"]),
+                      key=lambda a: -(a["reason"].get("outside_change_m2") or 0))
+        if real:
+            act(fresh.pop(real[0]["lease_id"])["alert_id"], "send_to_squad", "Mining Officer",
+                "Satellite shows fresh digging beyond the mapped mine outline. Check on the ground who is working it.")
+    if "awaiting_collector" not in staged:
+        halt = [k for k in ("MH-GAD-ML-201", "MH-GAD-ML-202") if k in fresh]
+        if halt:
+            act(fresh.pop(halt[0])["alert_id"], "recommend_halt", "Mining Officer",
+                "Production measured from the terrain is well above what was declared. Recommend a halt pending inquiry.")
     closed = [a for a in alerts if a["stage"] == "closed" and a.get("outcome") == "no_issue"]
-    rest = sorted((a for k, a in fresh.items() if k != "MH-CHD-ML-101"),
-                  key=lambda a: (a["reason"].get("risk_score") or 0))
+    rest = sorted((a for k, a in fresh.items() if k != keep),
+                  key=lambda a: (a["reason"].get("risk_score") or 0, a["reason"].get("outside_change_m2") or 0))
     if not closed and rest:
         act(rest[0]["alert_id"], "close", "Mining Officer",
             "Checked the imagery: no digging outside the lease. Nothing to act on.")
@@ -155,24 +166,24 @@ def main() -> int:
     print("==> Smoke checks")
     audit = call("GET", "/lease-audit?district=Chandrapur")
     top = audit["leases"][0] if audit["leases"] else {}
-    check("lease audit ranks 101 first", top.get("lease_id") == "MH-CHD-ML-101",
-          f"{top.get('lease_id')} {top.get('flags')}")
     real = [r["lease_id"] for r in audit["leases"] if not r.get("simulated", True)]
-    check("real lease audited (Bhatadi, published extent)", bool(real), ", ".join(real) or "none")
-    quiet = [r["lease_id"] for r in call("GET", "/lease-audit?district=Nagpur")["leases"]
-             if r["lease_id"] == "MH-NGP-ML-302" and r["flags"] == ["no_change"]]
-    check("compliant lease shows no change", len(quiet) == 1, ", ".join(quiet))
+    check("Chandrapur: real mine outlines audited", len(real) >= 2 and len(real) == len(audit["leases"]),
+          f"{', '.join(real) or 'none'} (top: {top.get('lease_id')})")
+    ngp = call("GET", "/lease-audit?district=Nagpur")["leases"]
+    real_n = [r["lease_id"] for r in ngp if not r.get("simulated", True)]
+    check("Nagpur: real mine outlines audited", bool(real_n) and len(real_n) == len(ngp), ", ".join(real_n) or "none")
     gad = {r["lease_id"]: r["flags"] for r in call("GET", "/lease-audit?district=Gadchiroli")["leases"]}
     check("Gadchiroli: GAD-202 digging outside its lease", "outside_boundary_candidate" in gad.get("MH-GAD-ML-202", []),
           ", ".join(f"{k[-3:] if 'ML' in k else k}={','.join(v)}" for k, v in gad.items()))
     risk = call("GET", "/risk")
-    check("risk ranking", risk["count"] >= 3 * len(DISTRICTS), ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
+    check("risk ranking (simulated leases, Gadchiroli)", risk["count"] >= 3, ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
                                                       for r in risk["leases"]))
-    rec = call("GET", "/leases/MH-CHD-ML-102/reconciliation")
-    check("reconciliation CHD-102", "over_quota" in rec["flags"],
+    rec = call("GET", "/leases/MH-GAD-ML-201/reconciliation")
+    check("reconciliation GAD-201", bool(rec["flags"]),
           f"royalty at risk Rs {rec['royalty']['royalty_at_risk_inr'] / 1e7:.1f} cr (placeholder rate)")
-    env = call("GET", "/leases/MH-CHD-ML-101/environment")
-    check("environment CHD-101", "flags" in env, env.get("detail", "")[:70])
+    env_id = real[0] if real else "MH-GAD-ML-202"
+    env = call("GET", f"/leases/{env_id}/environment")
+    check(f"environment {env_id}", "flags" in env, env.get("detail", "")[:70])
     sar = call("GET", "/sar/layers?aoi=MH_Chandrapur_coal")
     check("SAR layers", sar["count"] > 0, f"{sar['count']} layers")
     OUT.mkdir(parents=True, exist_ok=True)
