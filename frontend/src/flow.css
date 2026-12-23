@@ -119,3 +119,25 @@
   .inbox-card { flex-direction:column; align-items:stretch; }
   .inbox-card-side { justify-content:space-between; }
 }
+
+/* ---- District Collector */
+.collector-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+.collector-bar .btn { display:inline-flex; align-items:center; gap:6px; text-decoration:none; }
+.evidence-page { display:grid; flex:1; min-height:0; grid-template-columns:minmax(0,1fr) minmax(300px,420px); gap:11px; }
+.evidence-facts { display:flex; flex-direction:column; gap:12px; padding:16px; overflow:auto; }
+.officer-says { padding:10px 12px; border-left:3px solid var(--primary); border-radius:8px; background:var(--surface); }
+.officer-says p { margin:4px 0 0; font-style:italic; }
+.halt-basis ul { margin:4px 0 0; padding-left:18px; }
+.evidence-answers summary { cursor:pointer; font-weight:600; }
+.collector-decide { display:flex; flex-direction:column; gap:12px; max-width:640px; padding:16px; }
+.order-step { display:flex; flex:1; min-height:0; flex-direction:column; gap:10px; }
+.order-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.order-head .btn { display:inline-flex; align-items:center; gap:6px; }
+.order-docs { display:grid; flex:1; min-height:0; grid-template-columns:1fr 1fr; gap:11px; }
+.order-doc { display:flex; min-height:0; flex-direction:column; overflow:hidden; }
+.order-doc header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--border); }
+.order-doc pre { flex:1; margin:0; padding:12px; overflow:auto; font:13px/1.55 var(--font-sans, inherit); white-space:pre-wrap; }
+.muted.small, p.small { font-size:12px; }
+@media (max-width: 900px) {
+  .evidence-page, .order-docs { grid-template-columns:1fr; }
+}

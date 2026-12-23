@@ -1,14 +1,16 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Camera, Check, ClipboardCheck, ExternalLink, Inbox, Info, MapPin, Send, ShieldAlert, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, Check, ClipboardCheck, ExternalLink, FileText, Inbox, Info, MapPin, Send, ShieldAlert, XCircle } from 'lucide-react';
 import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
-import { alertApi, caseApi, leaseApi, type CandidateProps, type FieldPhoto, type LeaseAlert, type LeaseAlertSummary, type LeaseDetail, type LeaseRisk, type OfficerStep } from '../api';
+import { alertApi, caseApi, leaseApi, reportUrl, type CandidateProps, type LeaseAlert, type LeaseAlertSummary, type LeaseDetail, type LeaseRisk, type OfficerStep } from '../api';
 import { GeoCanvas, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
+import { FieldReportBar, PhotoStrip } from './flowShared';
 import { useI18n } from '../i18n';
 import type { Role } from './TopBar';
 import { FlagChip, LeaseTag, RiskBadge, ha } from './leaseShared';
 
 const ChangeReview = lazy(() => import('./ChangeReview'));
 const LeaseAudit = lazy(() => import('./LeaseAudit'));
+const CollectorCase = lazy(() => import('./CollectorFlow'));
 const TerrainWorkbench = lazy(() => import('./TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
 const Reconciliation = lazy(() => import('./Reconciliation'));
 const Environment = lazy(() => import('./Environment'));
@@ -23,6 +25,7 @@ const ANSWERS: Record<Exclude<OfficerStep, 'decide'>, string[]> = {
   records: ['records_noted'],
   environment: ['env_checked'],
 };
+type CollectorTab = 'awaiting' | 'closed' | 'orders';
 const ROLE_STAGE = { officer: 'officer_review', squad: 'field_check', collector: 'awaiting_collector' } as const;
 const noop = () => {};
 const scanned = new Set<string>();
@@ -39,6 +42,8 @@ export default function AlertFlow({ role, district, theme, officer }: {
     return <OfficerCase alertId={open} district={district} theme={theme} officer={officer} onExit={exit} />;
   }
   if (open && role === 'squad') return <SquadVisit alertId={open} onExit={exit} />;
+  if (open && role === 'collector') return <Suspense fallback={<div className="pane-empty">…</div>}>
+    <CollectorCase alertId={open} onExit={exit} /></Suspense>;
   return <RoleInbox role={role} district={district} notice={notice} onOpen={(id) => { setNotice(null); setOpen(id); }} />;
 }
 
@@ -49,27 +54,44 @@ function RoleInbox({ role, district, notice, onOpen }: {
   const { t } = useI18n();
   const [items, setItems] = useState<LeaseAlertSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<CollectorTab>('awaiting');
+  const [counts, setCounts] = useState<Record<CollectorTab, number> | null>(null);
   useEffect(() => {
     let live = true;
     setItems(null); setError(null);
     const key = district || '*';
-    (scanned.has(key) ? Promise.resolve() : alertApi.scan(district || undefined).then(() => { scanned.add(key); }))
+    const d = district || undefined;
+    const load = role !== 'collector' ? alertApi.list(ROLE_STAGE[role], d)
+      : tab === 'closed' ? alertApi.list('closed', d, 'no_issue') : alertApi.list(tab === 'orders' ? 'order_issued' : 'awaiting_collector', d);
+    (scanned.has(key) ? Promise.resolve() : alertApi.scan(d).then(() => { scanned.add(key); }))
       .catch(() => { /* scan is best effort; the list still loads */ })
-      .then(() => alertApi.list(ROLE_STAGE[role], district || undefined))
+      .then(() => load)
       .then((r) => { if (live) setItems(r); })
       .catch((e: Error) => { if (live) setError(e.message); });
+    if (role === 'collector') {
+      Promise.all([alertApi.list('awaiting_collector', d), alertApi.list('closed', d, 'no_issue'), alertApi.list('order_issued', d)])
+        .then(([a, c, o]) => { if (live) setCounts({ awaiting: a.length, closed: c.filter((x) => !x.collector_reviewed).length, orders: o.length }); })
+        .catch(() => {});
+    }
     return () => { live = false; };
-  }, [role, district]);
-  const guided = role !== 'collector';
+  }, [role, district, tab]);
+  const guided = true;
   return <section className="screen-page guided-inbox">
     <header className="screen-heading">
       <div>
         <div className="eyebrow">{t(`role_${role}` as Key)} · {district || t('all_districts')}</div>
-        <h1>{t(`inbox_title_${role}` as Key)}</h1>
-        <p>{t(`inbox_hint_${role}` as Key)}</p>
+        <h1>{t((role === 'collector' && tab !== 'awaiting' ? `ctitle_${tab}` : `inbox_title_${role}`) as Key)}</h1>
+        <p>{t((role === 'collector' && tab !== 'awaiting' ? `chint_${tab}` : `inbox_hint_${role}`) as Key)}</p>
       </div>
     </header>
     {notice && <div className="flow-notice" role="status"><Check size={16} />{notice}</div>}
+    {role === 'collector' && <div className="collector-bar">
+      <div className="seg" role="tablist" aria-label={t('inbox_title_collector')}>
+        {(['awaiting', 'closed', 'orders'] as CollectorTab[]).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k}
+          className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t(`ctab_${k}` as Key)}{counts ? ` (${counts[k]})` : ''}</button>)}
+      </div>
+      <a className="btn" href={reportUrl(district || undefined)} target="_blank" rel="noreferrer"><FileText size={14} />{t('exec_report_pdf')}</a>
+    </div>}
     {error && <div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div>}
     {!guided && <div className="sample-notice" role="note"><Info size={17} aria-hidden="true" /><span>{t('inbox_next_phase')}</span></div>}
     {!items && !error && <div className="pane-empty">{t('loading')}</div>}
@@ -86,6 +108,8 @@ function RoleInbox({ role, district, notice, onOpen }: {
               {a.has_field_report && <span className="flag-chip info"><ClipboardCheck size={13} />{t('field_report_in')}</span>}
             </span>
             {a.field_request && role === 'squad' && <span className="inbox-card-request">{a.field_request}</span>}
+            {a.closed_note && <span className="inbox-card-request">{t('officer_closed_because')}: {a.closed_note}
+              {a.collector_reviewed ? ` · ${t('closure_confirmed')}` : ''}</span>}
           </span>
           <span className="inbox-card-side">
             <span className="inbox-metric"><b>{ha(a.reason.outside_change_m2)} ha</b><small>{t('outside_lease')}</small></span>
@@ -186,26 +210,6 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
       </div>
     </footer>}
   </section>;
-}
-
-function FieldReportBar({ alert }: { alert: LeaseAlert }) {
-  const { t } = useI18n();
-  const r = alert.field_report!;
-  return <div className={`field-report-bar ${r.illegal_activity_seen ? 'critical' : 'ok'}`} role="note">
-    <ClipboardCheck size={16} />
-    <strong>{t('field_report')}:</strong>
-    <span>{r.illegal_activity_seen ? t('field_illegal_yes') : t('field_illegal_no')}</span>
-    {r.note && <span className="muted">“{r.note}” · {r.by}</span>}
-    {alert.field_photos.length > 0 && <PhotoStrip alertId={alert.alert_id} photos={alert.field_photos} small />}
-  </div>;
-}
-
-function PhotoStrip({ alertId, photos, small }: { alertId: string; photos: FieldPhoto[]; small?: boolean }) {
-  return <span className={`photo-strip ${small ? 'small' : ''}`}>
-    {photos.map((p) => <a key={p.photo_id} href={alertApi.photoUrl(alertId, p.photo_id)} target="_blank" rel="noreferrer"
-      title={`${p.taken_by} · ${p.lat != null ? `${p.lat.toFixed(5)}, ${p.lon!.toFixed(5)}` : 'no GPS'} · SHA-256 ${p.sha256.slice(0, 12)}…`}>
-      <img src={alertApi.photoUrl(alertId, p.photo_id)} alt={p.filename || p.photo_id} loading="lazy" /></a>)}
-  </span>;
 }
 
 // ------------------------------------------------------------------ flying squad: three steps per site visit
