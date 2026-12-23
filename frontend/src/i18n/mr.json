@@ -567,5 +567,10 @@
   "osm_mine_outline": "OSM खाण क्षेत्र ({date})",
   "osm_mine_hint": "OpenStreetMap स्वयंसेवकांनी नकाशावर काढलेली खाण किंवा खदान हद्द (या तारखेनुसार). खोदकाम कुठे आहे ते दाखवते; कायदेशीर पट्ट्याची हद्द नाही. © OpenStreetMap योगदानकर्ते (ODbL).",
   "osm_unnamed": "नाव नाही",
-  "osm_reshaped": "{date} नंतर हद्द बदलली"
+  "osm_reshaped": "{date} नंतर हद्द बदलली",
+  "source_filter": "प्रत्यक्ष किंवा कृत्रिम दाखवा",
+  "source_all": "सर्व",
+  "source_real": "प्रत्यक्ष",
+  "source_sim": "कृत्रिम",
+  "source_none": "या फिल्टरशी काहीही जुळत नाही."
 }

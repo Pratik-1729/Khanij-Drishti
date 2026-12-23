@@ -8,7 +8,7 @@ import { createSatelliteImageryProvider, createThemeImageryProvider } from '../m
 import { fmtCrore, fmtInt } from '../format';
 import { useI18n } from '../i18n';
 import { boundsOf } from './GeoCanvas';
-import { LeaseTag, ReviewState, RiskBadge, SimTag, ha, validity } from './leaseShared';
+import { LeaseTag, ReviewState, RiskBadge, SimTag, SourceFilter, ha, matchesSource, validity, type Source } from './leaseShared';
 
 type Fc<G extends Geometry, P> = FeatureCollection<G, P>;
 type ChangeAlert = {
@@ -55,6 +55,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
   const [cands, setCands] = useState<Feature<Polygon | MultiPolygon, CandidateProps>[]>([]);
   const [legacy, setLegacy] = useState<Fc<Point, AlertProps> | null>(null);
   const [filter, setFilter] = useState<'all' | 'outside' | 'legacy'>('all');
+  const [source, setSource] = useState<Source>('all');
   const [sel, setSel] = useState<string | null>(null);
   const [popup, setPopup] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
@@ -92,7 +93,9 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
     for (const f of legacy?.features ?? []) out.push({ kind: 'legacy', key: `a:${f.properties.alert_id}`, p: f.properties, at: f.geometry.coordinates });
     return out;
   }, [audit, legacy]);
-  const shown = alerts.filter((a) => filter === 'all' || (filter === 'legacy' ? a.kind === 'legacy' : a.kind === 'change' && a.location === 'outside'));
+  const simOf = (a: MapAlert) => a.kind === 'legacy' ? a.p.simulated !== false : leases?.features.find((f) => f.properties.lease_id === a.lease_id)?.properties.simulated !== false;
+  const shown = alerts.filter((a) => (filter === 'all' || (filter === 'legacy' ? a.kind === 'legacy' : a.kind === 'change' && a.location === 'outside'))
+    && matchesSource(source, simOf(a)));
   const cur = alerts.find((a) => a.key === sel) ?? null;
   selectRef.current = (k: string) => { setSel(k); setPopup(true); setMsg(null); };
 
@@ -272,6 +275,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           {(['all', 'outside', 'legacy'] as const).map((k) => <button key={k} type="button" role="tab" aria-selected={filter === k}
             className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{t(`alerts_f_${k}` as never)}</button>)}
         </div>
+        <SourceFilter value={source} onChange={setSource} />
       </div>
     </header>
     {error && <div className="error" role="alert">{error}</div>}

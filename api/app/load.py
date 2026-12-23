@@ -21,7 +21,7 @@ import psycopg
 
 from .aois import AOIS, bbox
 from .config import APP_DATA_DIR, DATA_DIR, DATABASE_URL, SYNTH_DIR
-from .lease_import import in_demo, sync_real_leases
+from .lease_import import demo_districts, in_demo, sync_real_leases
 from .leases import lease_features
 
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -256,6 +256,29 @@ def load_app_data(cur):
     return counts
 
 
+def prune_to_demo(cur) -> dict:
+    """With DEMO_DISTRICTS set, drop the data pack's records for other districts from the database after loading.
+    The source files are untouched; unset DEMO_DISTRICTS (or set "all") and reload to bring them back."""
+    keep = demo_districts()
+    if keep is None:
+        return {}
+    keep = sorted(keep)
+    aois = [a for a, m in AOIS.items() if m["district"].lower() in keep]
+    out = {}
+    for table, cond, params in (
+            ("cases", "alert_id IN (SELECT alert_id FROM alerts WHERE lower(district) <> ALL(%s))", [keep]),
+            ("detections", "aoi_id IS NULL OR aoi_id <> ALL(%s)", [aois]),
+            ("etp", "lower(coalesce(district,'')) <> ALL(%s)", [keep]),
+            ("block_monthly", "lower(coalesce(district,'')) <> ALL(%s)", [keep]),
+            ("mss_triggers", "NOT EXISTS (SELECT 1 FROM aois a WHERE a.aoi_id = ANY(%s) AND ST_Intersects(a.geom, mss_triggers.geom))", [aois]),
+            ("alerts", "lower(coalesce(district,'')) <> ALL(%s)", [keep]),
+            ("permits", "lower(coalesce(district,'')) <> ALL(%s)", [keep]),
+            ("layers", "aoi_id <> ALL(%s)", [aois])):
+        cur.execute(f"DELETE FROM {table} WHERE {cond}", params)
+        out[f"pruned_{table}"] = cur.rowcount
+    return out
+
+
 def already_loaded() -> bool:
     with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
         cur.execute("SELECT to_regclass('public.alerts') IS NOT NULL AND to_regclass('public.leases') IS NOT NULL")
@@ -287,6 +310,7 @@ def main():
         }
         counts.update(load_app_data(cur))
         counts["layers"] = scan_layers(cur)
+        counts.update(prune_to_demo(cur))
         conn.commit()
     for k, v in counts.items():
         print(f"  {k:<14} {v:>7,}")

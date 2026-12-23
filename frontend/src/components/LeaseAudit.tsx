@@ -4,7 +4,7 @@ import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 import { fileUrl, leaseApi, type AuditResult, type AuditRow, type CandidateProps, type LeaseDetail, type LeaseRisk, type Layer } from '../api';
 import { useI18n } from '../i18n';
 import { GeoCanvas, GeoImage, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
-import { FlagChip, LeaseTag, ReviewState, RiskBadge, SimTag, ha, validity } from './leaseShared';
+import { FlagChip, LeaseTag, ReviewState, RiskBadge, SimTag, SourceFilter, ha, matchesSource, validity, type Source } from './leaseShared';
 
 export default function LeaseAudit({ district, officer, selected, onSelect, onReviewChange }: {
   district: string; officer: string; selected: string | null; onSelect: (id: string) => void;
@@ -14,6 +14,8 @@ export default function LeaseAudit({ district, officer, selected, onSelect, onRe
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [risk, setRisk] = useState<Record<string, LeaseRisk>>({});
   const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<Source>('all');
+  const list = (audit?.leases ?? []).filter((l) => matchesSource(source, l.simulated));
 
   useEffect(() => {
     let live = true;
@@ -43,16 +45,18 @@ export default function LeaseAudit({ district, officer, selected, onSelect, onRe
         <span className="overview-scope"><Satellite size={15} />{audit.runs.length
           ? audit.runs.map((r) => `${r.before_date} → ${r.after_date}`).join(' · ') : t('no_satellite_run')}</span>
         <span className="overview-scope"><MapPinned size={15} />{audit.flagged_count} / {audit.lease_count} {t('leases_flagged')}</span>
+        <SourceFilter value={source} onChange={setSource} />
       </div>}
     </header>
     {error && <div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div>}
     <div className="sample-notice" role="note"><Info size={17} aria-hidden="true" /><span>{t('audit_notice')}</span><strong>{t('sample_data')}</strong></div>
     <div className="three-pane">
       <aside className="pane list-pane" aria-label={t('lease_ranking')}>
-        <div className="pane-head"><h2>{t('lease_ranking')}</h2><span className="muted">{audit?.leases.length ?? 0} {t('leases')}</span></div>
+        <div className="pane-head"><h2>{t('lease_ranking')}</h2><span className="muted">{list.length} {t('leases')}</span></div>
         {!audit && <div className="pane-empty">{t('loading')}</div>}
         <ol className="rank-list">
-          {audit?.leases.map((l) => <li key={l.lease_id}>
+          {audit && !list.length && <li className="pane-empty">{t('source_none')}</li>}
+          {list.map((l) => <li key={l.lease_id}>
             <button type="button" className={`rank-item ${l.lease_id === selected ? 'selected' : ''}`} aria-pressed={l.lease_id === selected}
               onClick={() => onSelect(l.lease_id)}>
               <span className="rank-no">{l.rank}</span>

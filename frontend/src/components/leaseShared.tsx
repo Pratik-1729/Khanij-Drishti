@@ -45,6 +45,19 @@ export function LeaseTag({ simulated, quality }: { simulated?: boolean; quality?
   return <em className="tag real" title={t('real_lease_tag_hint')}>{t('real_lease_tag')}{quality ? ` · ${t(`quality_${quality}` as never)}` : ''}</em>;
 }
 
+export type Source = 'all' | 'real' | 'sim';
+export const matchesSource = (source: Source, simulated: boolean | undefined) =>
+  source === 'all' || (source === 'real' ? simulated === false : simulated !== false);
+
+/** All / Real / Simulated switch for lists of leases and alerts. */
+export function SourceFilter({ value, onChange }: { value: Source; onChange: (s: Source) => void }) {
+  const { t } = useI18n();
+  return <div className="seg" role="tablist" aria-label={t('source_filter')}>
+    {(['all', 'real', 'sim'] as const).map((k) => <button key={k} type="button" role="tab" aria-selected={value === k}
+      className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{t(`source_${k}` as never)}</button>)}
+  </div>;
+}
+
 /** Lease validity for display: real leases may have none in their public documents. */
 export function validity(from: string | null | undefined, to: string | null | undefined, label: string, unknown: string) {
   return from || to ? `${label} ${from ?? '?'} → ${to ?? '?'}` : unknown;
