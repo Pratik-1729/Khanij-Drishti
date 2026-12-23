@@ -421,6 +421,11 @@ real leases, so the planted simulated scenarios are unchanged. `valid_from`/`val
 Reconciliation, `/risk`, the halt scan and the executive report skip real leases; `GET /leases/{id}/reconciliation`
 answers 409 for them, because no dispatch, weighbridge or MCDR records are connected.
 
+OSM mine footprints: `ai/fetch_osm_mines.py` writes `14_app_data/osm_mines/<aoi>/osm_mines_<YYYY-MM-DD>.geojson` (Overpass
+attic snapshot). `GET /osm-mines?district=&aoi=&date=` serves the latest (or named) snapshot; `reshaped_since` marks
+outlines that differ from the earliest snapshot. Drawn on Alerts & map as dotted slate lines. Volunteer-mapped mine
+extent, ODbL; never a lease boundary.
+
 | Source | Where | Notes |
 |---|---|---|
 | Curated published records | `api/app/reference_leases/meta.csv` (+ `corners.csv`) | shipped in the image |
