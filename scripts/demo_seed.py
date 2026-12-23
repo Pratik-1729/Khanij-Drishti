@@ -26,7 +26,7 @@ S2 = DATA / "05_sentinel2"
 # AI method is used, because the rule mistakes fallow fields for digging (1,200 ha of them at Nagpur).
 PAIRS = {
     "MH_Chandrapur_coal": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "baseline"),
-    "MH_Nagpur_manganese": ("S2_2024-01-13_cc0.tif", "S2_2025-12-13_cc0.tif", "ai"),
+    "MH_Nagpur_manganese": ("S2_2024-01-13_cc0.tif", "S2_2025-12-13_cc0.tif", "baseline"),
 }
 OUT = ROOT / "data" / "demo"
 failures: list[str] = []
