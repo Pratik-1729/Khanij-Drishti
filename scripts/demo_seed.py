@@ -3,7 +3,10 @@
 
 1. Make sure the seed tables are loaded.
 2. Run change detection for Chandrapur (Sentinel-2 2024-01-08 vs 2025-12-28) unless a run exists.
-3. Raise halt recommendations (they stay pending: the officer approves them live in the demo).
+3. Raise lease alerts and spread them over the guided flow so every role's inbox has one to open:
+   CHD-101 stays with the mining officer, CHD-103 waits for the flying squad, CHD-102 waits for the
+   Collector, and the quietest remaining alert is closed as no issue (Collector oversight tab).
+   Halt recommendations stay pending: the Collector approves one live in the demo.
 4. Call every endpoint the demo uses and save the executive report PDFs under data/demo/.
 """
 from __future__ import annotations
@@ -92,6 +95,38 @@ def ensure_change_run(aoi: str) -> None:
     check(f"change.detect completed ({method})", st["status"] == "complete", st.get("error_message") or st["status"])
 
 
+def act(alert_id: str, action: str, actor: str, note: str) -> dict:
+    body = json.dumps({"action": action, "actor": actor, "note": note}).encode()
+    return call("POST", f"/lease-alerts/{alert_id}/actions", body, {"Content-Type": "application/json"})
+
+
+def stage_demo_alerts() -> None:
+    """Move fresh alerts (still with the officer, no answers yet) to one stage each. Re-runs leave them alone."""
+    alerts = call("GET", "/lease-alerts")
+    fresh = {a["lease_id"]: a for a in alerts if a["stage"] == "officer_review" and not a.get("has_field_report")}
+    staged = {a["stage"] for a in alerts}
+    if "field_check" not in staged and "MH-CHD-ML-103" in fresh:
+        act(fresh.pop("MH-CHD-ML-103")["alert_id"], "send_to_squad", "Mining Officer",
+            "Satellite shows digging after the lease expired. Check whether the pit is still worked.")
+    if "awaiting_collector" not in staged and "MH-CHD-ML-102" in fresh:
+        act(fresh.pop("MH-CHD-ML-102")["alert_id"], "recommend_halt", "Mining Officer",
+            "Dispatches are over the approved quota for the period. Recommend a halt pending inquiry.")
+    closed = [a for a in alerts if a["stage"] == "closed" and a.get("outcome") == "no_issue"]
+    rest = sorted((a for k, a in fresh.items() if k != "MH-CHD-ML-101"),
+                  key=lambda a: (a["reason"].get("risk_score") or 0))
+    if not closed and rest:
+        act(rest[0]["alert_id"], "close", "Mining Officer",
+            "Checked the imagery: no digging outside the lease. Nothing to act on.")
+    alerts = call("GET", "/lease-alerts")
+    by_stage = {}
+    for a in alerts:
+        by_stage.setdefault(a["stage"], []).append(a["lease_id"])
+    for stage, who in (("officer_review", "mining officer"), ("field_check", "flying squad"),
+                       ("awaiting_collector", "Collector")):
+        check(f"{who} inbox", bool(by_stage.get(stage)), ", ".join(by_stage.get(stage, [])) or "empty")
+    print(f"  [info] closed as no issue: {', '.join(by_stage.get('closed', [])) or 'none'}")
+
+
 def main() -> int:
     try:
         health = call("GET", "/health")
@@ -110,6 +145,7 @@ def main() -> int:
         raised = call("POST", f"/lease-alerts/scan?district={district}")
         check(f"lease alerts raised ({district})", bool(raised["created"] or raised["already_open"]),
               f"{len(raised['created'])} new, {len(raised['already_open'])} already open")
+    stage_demo_alerts()
     scan = call("POST", "/halt-recommendations/scan")
     pending = call("GET", "/halt-recommendations?status=pending")
     check("halt queue", bool(pending), f"{len(scan['created'])} new, {len(pending)} pending")
@@ -140,7 +176,8 @@ def main() -> int:
         (OUT / f"report_{district.lower()}.pdf").write_bytes(pdf)
         check(f"executive report {district}", pdf.startswith(b"%PDF-"), f"data/demo/report_{district.lower()}.pdf")
 
-    print("\nPending halt recommendations (approve one live in the demo):")
+    print("\nGuided flow: open http://localhost:8080 and switch Preview role to walk each inbox.")
+    print("\nPending halt recommendations:")
     for r in pending:
         print(f"  {r['lease_id']:15} {','.join(r['basis']):28} {r['rec_id']}")
     print("\nWeb app http://localhost:8080   API docs http://localhost:8000/docs")
