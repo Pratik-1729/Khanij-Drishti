@@ -69,7 +69,19 @@ def ensure_change_run(aoi: str) -> None:
         check(f"Sentinel-2 scenes present for {aoi} (python ai/fetch_sites.py s2)", False, ", ".join(missing))
         return
     body, ctype = multipart({"aoi_id": aoi, "before_date": before[3:13], "after_date": after[3:13], "method": method}, files)
-    job = call("POST", "/change/detect", body, {"Content-Type": ctype})
+    try:
+        job = call("POST", "/change/detect", body, {"Content-Type": ctype})
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")
+        if method != "ai" or exc.code != 503 or "model" not in detail.lower():
+            raise
+        # models/khanij_land.onnx is not installed: run the rule instead, and say so (it over-flags fallow fields).
+        print("  AI model not installed (models/khanij_land.onnx); using the baseline rule. "
+              "Expect extra crop-field candidates. Copy the model from the AI engineer and rerun with --fresh.")
+        method = "baseline"
+        body, ctype = multipart({"aoi_id": aoi, "before_date": before[3:13], "after_date": after[3:13],
+                                 "method": method}, files)
+        job = call("POST", "/change/detect", body, {"Content-Type": ctype})
     token = {"X-Job-Token": job["job_access_token"]}
     print(f"  change.detect queued ({job['job_id']}); waiting for the worker...")
     for _ in range(120):
