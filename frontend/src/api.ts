@@ -72,6 +72,11 @@ export interface LeaseProps {
   source?: string | null; source_url?: string | null;
 }
 /** REAL lease outline from a published document or a DGM export (reference only, not in the workflow). */
+export interface OsmMineProps {
+  osm_id: string; kind: string; name: string | null; operator: string | null; resource: string | null;
+  as_of: string; aoi_id: string; reshaped_since: string | null;
+}
+
 export interface ReferenceLeaseProps {
   lease_id: string; aoi_id: string | null; district: string | null; mineral: string; lessee: string | null;
   valid_from: string | null; valid_to: string | null; area_ha_stated: number | null; area_ha_drawn: number | null;
@@ -156,6 +161,7 @@ export interface Reconciliation {
 
 export const leaseApi = {
   leases: (f: { district?: string; aoi?: string } = {}) => get<FeatureCollection<Polygon | MultiPolygon, LeaseProps>>('/leases', f),
+  osmMines: (district?: string) => get<FeatureCollection<Polygon | MultiPolygon, OsmMineProps> & { dates: string[] }>('/osm-mines', { district }),
   referenceLeases: (district?: string) => get<FeatureCollection<Polygon | MultiPolygon, ReferenceLeaseProps>>('/reference-leases', { district }),
   lease: (id: string) => get<LeaseDetail>(`/leases/${encodeURIComponent(id)}`),
   audit: (district?: string) => get<AuditResult>('/lease-audit', { district }),

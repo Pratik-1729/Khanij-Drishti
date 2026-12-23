@@ -3,7 +3,7 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AlertTriangle, CircleDot, Clock3, FolderOpen, GitCompareArrows, Mountain, Moon, Satellite, X } from 'lucide-react';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Point, Polygon, Position } from 'geojson';
-import { api, fileUrl, leaseApi, type AlertProps, type AuditResult, type CandidateProps, type Layer, type LeaseProps, type LeaseRisk, type ReferenceLeaseProps } from '../api';
+import { api, fileUrl, leaseApi, type AlertProps, type AuditResult, type CandidateProps, type Layer, type LeaseProps, type LeaseRisk, type OsmMineProps, type ReferenceLeaseProps } from '../api';
 import { createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
 import { fmtCrore, fmtInt } from '../format';
 import { useI18n } from '../i18n';
@@ -49,6 +49,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
   const [leases, setLeases] = useState<Fc<Polygon | MultiPolygon, LeaseProps> | null>(null);
   const [buffers, setBuffers] = useState<Record<string, Geometry>>({});
   const [refLeases, setRefLeases] = useState<Fc<Polygon | MultiPolygon, ReferenceLeaseProps> | null>(null);
+  const [osm, setOsm] = useState<(Fc<Polygon | MultiPolygon, OsmMineProps> & { dates: string[] }) | null>(null);
   const [risk, setRisk] = useState<Record<string, LeaseRisk>>({});
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [cands, setCands] = useState<Feature<Polygon | MultiPolygon, CandidateProps>[]>([]);
@@ -75,6 +76,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           .catch(() => undefined));
       }).catch((e) => live && setError(String(e)));
     leaseApi.referenceLeases(d).then((fc) => live && setRefLeases(fc)).catch(() => live && setRefLeases(null));
+    leaseApi.osmMines(d).then((fc) => live && setOsm(fc)).catch(() => live && setOsm(null));
     return () => { live = false; };
   }, [district]);
 
@@ -169,7 +171,8 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
     const crit = cssColor('--destructive', '#C74646'), info = cssColor('--info', '#3978B8');
     const accent = cssColor('--accent', '#F2B62B'), lease = cssColor('--lease-line', '#176B62');
     const ringC = Cesium.Color.fromCssColorString(theme === 'dark' ? '#C9D1CD' : '#3D4A45');
-    for (const f of leases?.features ?? []) {
+    // Real leases are drawn once, as the dotted published outline below.
+    for (const f of (leases?.features ?? []).filter((x) => x.properties.simulated !== false)) {
       const r = risk[f.properties.lease_id]; const lvl = r?.level ?? 'low';
       rings(f.geometry).forEach((ring, i) => v.entities.add({ id: `lease:${f.properties.lease_id}#${i}`,
         polygon: { hierarchy: cart(ring), material: (lvl === 'high' ? crit : lvl === 'medium' ? crit : lease).withAlpha(lvl === 'high' ? 0.22 : 0.1) },
@@ -196,6 +199,21 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           horizontalOrigin: Cesium.HorizontalOrigin.LEFT, verticalOrigin: Cesium.VerticalOrigin.TOP, pixelOffset: new Cesium.Cartesian2(6, 6),
           disableDepthTestDistance: Number.POSITIVE_INFINITY } });
     }
+    // OpenStreetMap mine footprints (real, volunteer-mapped, not leases): thin dotted slate line, named.
+    const osmC = Cesium.Color.fromCssColorString(theme === 'dark' ? '#9FB3C8' : '#3E5A73');
+    for (const f of osm?.features ?? []) {
+      const p = f.properties;
+      rings(f.geometry).forEach((ring, i) => v.entities.add({ id: `osm:${p.osm_id}#${i}`,
+        polyline: { positions: cart(ring), width: p.reshaped_since ? 2.5 : 1.5,
+          material: new Cesium.PolylineDashMaterialProperty({ color: osmC, dashLength: 3, gapColor: Cesium.Color.TRANSPARENT }) } }));
+      const c = boundsOf([f.geometry], 0);
+      if (c && (p.name || p.reshaped_since)) v.entities.add({ id: `osm-label:${p.osm_id}`, position: Cesium.Cartesian3.fromDegrees(c[0], c[1]),
+        label: { text: `OSM · ${p.name ?? t('osm_unnamed')}${p.reshaped_since ? ` · ${t('osm_reshaped').replace('{date}', p.reshaped_since)}` : ''}`,
+          font: '500 10px system-ui, sans-serif', fillColor: osmC, showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString(theme === 'dark' ? '#16160F' : '#FFFFFF').withAlpha(0.78), backgroundPadding: new Cesium.Cartesian2(5, 2),
+          horizontalOrigin: Cesium.HorizontalOrigin.LEFT, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(4, -4),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+    }
     for (const [id, g] of Object.entries(buffers)) rings(g).forEach((ring, i) => v.entities.add({ id: `ring:${id}#${i}`,
       polyline: { positions: cart(ring), width: 1.5, material: new Cesium.PolylineDashMaterialProperty({ color: ringC, dashLength: 10 }) } }));
     const shownKeys = new Set(shown.map((a) => a.key));
@@ -217,7 +235,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
       }
     }
     v.scene.requestRender();
-  }, [ready, leases, refLeases, risk, buffers, cands, shown, alerts, sel, theme, t]);
+  }, [ready, leases, refLeases, osm, risk, buffers, cands, shown, alerts, sel, theme, t]);
 
   // Frame the district once its leases (or, for All, the alerts) are known.
   useEffect(() => {
@@ -305,6 +323,7 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           <span><i className="lg-lease" />{t('lease_boundary')} <SimTag /></span>
           <span><i className="lg-ring" />{t('audit_ring')}</span>
           {!!refLeases?.features.length && <span title={t('real_lease_hint')}><i className="lg-real" />{t('real_lease_outline')}</span>}
+          {!!osm?.features.length && <span title={t('osm_mine_hint')}><i className="lg-osm" />{t('osm_mine_outline').replace('{date}', osm.features[0].properties.as_of)}</span>}
           <span><i className="lg-out" />{t('change_outside')}</span>
           <span><i className="lg-in" />{t('change_inside')}</span>
           <span><i className="lg-dot" />{t('earlier_alert')}</span>

@@ -571,6 +571,35 @@ def reference_leases(aoi: Optional[str] = None, district: Optional[str] = None):
     return feature_collection("SELECT * FROM reference_leases", where, params, "ORDER BY lease_id")
 
 
+@app.get("/osm-mines", summary="REAL mine footprints from OpenStreetMap on a past date (not lease boundaries)")
+def osm_mines(aoi: Optional[str] = None, district: Optional[str] = None,
+              date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
+    """Reads 14_app_data/osm_mines/<aoi>/osm_mines_<date>.geojson (from ai/fetch_osm_mines.py). Without `date`, the
+    latest snapshot. `reshaped_since` names the earliest snapshot in which the outline differed or was missing,
+    so volunteers' edits between dates show where mapped digging grew. (c) OpenStreetMap contributors, ODbL."""
+    feats, dates = [], set()
+    for aoi_id, meta in AOIS.items():
+        if (aoi and aoi_id != aoi) or (district and meta["district"].lower() != district.lower()):
+            continue
+        snaps = sorted((DATA_DIR / "14_app_data" / "osm_mines" / aoi_id).glob("osm_mines_*.geojson"))
+        if not snaps:
+            continue
+        dates.update(p.stem[-10:] for p in snaps)
+        pick = next((p for p in snaps if p.stem.endswith(date)), None) if date else snaps[-1]
+        if pick is None:
+            continue
+        first = {f["properties"]["osm_id"]: f["geometry"]
+                 for f in json.loads(snaps[0].read_text(encoding="utf-8"))["features"]}
+        for f in json.loads(pick.read_text(encoding="utf-8"))["features"]:
+            p = f["properties"]
+            changed = pick != snaps[0] and first.get(p["osm_id"]) != f["geometry"]
+            f["properties"] = {**p, "aoi_id": aoi_id, "reshaped_since": snaps[0].stem[-10:] if changed else None}
+            feats.append(f)
+    return {"type": "FeatureCollection", "features": feats, "dates": sorted(dates),
+            "licence": "(c) OpenStreetMap contributors, ODbL 1.0",
+            "caveat": "Volunteer-mapped mine footprints, not legal lease boundaries."}
+
+
 @app.get("/leases", summary="Major-mineral mining lease polygons (SIMULATED)")
 def leases(aoi: Optional[str] = None, district: Optional[str] = None, mineral: Optional[str] = None,
            scenario: Optional[str] = Query(None, description="planted scenario, e.g. outside_boundary"),

@@ -563,5 +563,9 @@
   "real_lease_tag_hint": "Boundary from a published document, not a surveyed lease deed",
   "validity_unknown": "validity not published",
   "real_lease_audit_note": "Real lease: boundary checked for change only. Dispatch, weighbridge and MCDR records are not connected, so it is not reconciled or scored.",
-  "real_lease_no_case": "Cases need dispatch records, which are not connected for real leases yet"
+  "real_lease_no_case": "Cases need dispatch records, which are not connected for real leases yet",
+  "osm_mine_outline": "OSM mine footprint ({date})",
+  "osm_mine_hint": "Mine or quarry outline mapped by OpenStreetMap volunteers, as of this date. Shows where digging is, not a legal lease boundary. © OpenStreetMap contributors (ODbL).",
+  "osm_unnamed": "unnamed",
+  "osm_reshaped": "outline changed since {date}"
 }
