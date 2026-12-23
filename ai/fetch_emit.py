@@ -59,10 +59,11 @@ def session(user: str | None):
     token = os.environ.get("EARTHDATA_TOKEN")
     if token:
         s.headers["Authorization"] = f"Bearer {token}"
-    elif user:
-        s.auth = (user, getpass.getpass(f"Earthdata password for {user}: "))
+    elif user or os.environ.get("EARTHDATA_USER"):
+        user = user or os.environ["EARTHDATA_USER"]
+        s.auth = (user, os.environ.get("EARTHDATA_PASSWORD") or getpass.getpass(f"Earthdata password for {user}: "))
     else:
-        sys.exit("Set EARTHDATA_TOKEN or pass --user (free account: https://urs.earthdata.nasa.gov/users/new)")
+        sys.exit("Set EARTHDATA_TOKEN, or EARTHDATA_USER (+ EARTHDATA_PASSWORD), or pass --user (free account: https://urs.earthdata.nasa.gov/users/new)")
     return s
 
 
