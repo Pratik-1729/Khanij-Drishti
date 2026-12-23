@@ -110,7 +110,13 @@ export interface LeaseVolume {
   pixel_area_m2: number; crs: string; bias_m: number; sigma_m: number; sigma_source: string; stable_cells: number; min_change_m: number;
   zones: { lease: VolumeZone; ring: VolumeZone }; formulas: Record<string, string>; vintage_note: string; sources: string[];
   simulated_lease: boolean; terrain: TerrainAnalysis; patches: CutPatch[];
+  saved?: SavedVolumeRun;
 }
+/** A stored volume result; the same lease and DEM pair is not measured again unless forced. */
+export interface SavedVolumeRun { run_id: string; before: string; after: string; min_change_m: number | null; volume_version: string;
+  sha256: string; measured_by: string | null; measured_at: string;
+  summary: { lease_cut_m3: number; lease_cut_unc_m3: number; ring_cut_m3: number; ring_cut_unc_m3: number; before_label: string; after_label: string } }
+type VolumeBody = { before: string; after: string; min_change_m?: number | null; force?: boolean; officer?: string }
 export interface CaseSummary { case_id: string; lease_id: string; status: string }
 
 export interface ReconMonth {
@@ -150,10 +156,12 @@ export const leaseApi = {
   reconciliation: (id: string, start?: string, end?: string) => get<Reconciliation>(`/leases/${encodeURIComponent(id)}/reconciliation`, { start, end }),
   openCase: (body: { lease_id: string; officer: string; note?: string }) => send<CaseSummary>('POST', '/cases', body),
   dems: (id: string) => get<{ lease_id: string; aoi_id: string; dems: StoredDem[]; vintage_note: string }>(`/leases/${encodeURIComponent(id)}/dems`),
-  volume: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
+  volume: (id: string, body: VolumeBody) =>
     send<LeaseVolume>('POST', `/leases/${encodeURIComponent(id)}/volume`, body),
-  volumeJob: (id: string, body: { before: string; after: string; min_change_m?: number | null }) =>
-    send<{ job_id: string; job_access_token: string }>('POST', `/leases/${encodeURIComponent(id)}/volume-jobs`, body),
+  volumeJob: (id: string, body: VolumeBody) =>
+    send<{ job_id: string; job_access_token: string } | { cached: true; result: LeaseVolume }>('POST', `/leases/${encodeURIComponent(id)}/volume-jobs`, body),
+  volumeRuns: (id: string) => get<{ lease_id: string; runs: SavedVolumeRun[] }>(`/leases/${encodeURIComponent(id)}/volume-runs`),
+  volumeRun: (id: string, runId: string) => get<LeaseVolume>(`/leases/${encodeURIComponent(id)}/volume-runs/${runId}`),
   uploadSurveyDem: async (id: string, file: File, surveyDate: string, officer: string) => {
     const form = new FormData();
     form.append('dem', file); form.append('survey_date', surveyDate); form.append('officer', officer);
@@ -221,3 +229,24 @@ export const caseApi = {
 
 export const reportUrl = (district?: string) =>
   `${BASE}/reports/executive${district ? `?district=${encodeURIComponent(district)}` : ''}`;
+
+// ---- L5 environmental screening (DATA_CONTRACT section 13)
+export type EcStatus = 'complied' | 'not_complied' | 'partly_complied' | 'not_verified';
+export interface EcCondition {
+  condition_id: string; text: string; auto_status: 'pass' | 'fail' | 'not_automated'; auto_detail: string | null; sources: string[];
+  officer_status: EcStatus | null; officer_note: string | null; officer: string | null; updated_at: string | null;
+}
+export interface LeaseEnvironment {
+  lease_id: string; flags: string[]; value: number; detail: string; sources: string[];
+  change: { record_id: string; source: string; simulated: boolean; before_date: string | null; after_date: string | null; scenes: string[];
+    veg_loss_outside_ha: number; forest_loss_outside_ha: number; new_bare_outside_ha: number; water_change_ha: number };
+  ec: { record_id: string; source: string; ec_number: string; valid_to: string };
+  cto: { record_id: string; source: string; valid_to: string; renewal_applied: boolean };
+  checklist: EcCondition[]; thresholds: { veg_loss_flag_ha: number; water_change_flag_ha: number };
+  simulated: boolean; disclaimer: string;
+}
+export const envApi = {
+  environment: (id: string) => get<LeaseEnvironment>(`/leases/${encodeURIComponent(id)}/environment`),
+  setCondition: (id: string, conditionId: string, body: { officer: string; status: EcStatus; note?: string }) =>
+    send<EcCondition>('PUT', `/leases/${encodeURIComponent(id)}/ec-checklist/${conditionId}`, body),
+};

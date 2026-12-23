@@ -298,6 +298,7 @@ def run_lease_volume(envelope: JobEnvelope, parameters: dict) -> None:
         raise TerrainInputError(str(exc)) from exc
     check_cancelled(envelope.job_id)
     update_progress(envelope.job_id, 85)
+    result = lease_volume.save_run(result, parameters.get("min_change_m"), parameters.get("officer"))
     assets.store_job_result(job_id, result)
     assets.finish_job(job_id, "complete", 100, {
         "volume_version": result["volume_version"], "lease_id": result["lease_id"],
