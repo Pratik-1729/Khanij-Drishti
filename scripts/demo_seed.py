@@ -181,7 +181,7 @@ def main() -> int:
     rec = call("GET", "/leases/MH-GAD-ML-201/reconciliation")
     check("reconciliation GAD-201", bool(rec["flags"]),
           f"royalty at risk Rs {rec['royalty']['royalty_at_risk_inr'] / 1e7:.1f} cr (placeholder rate)")
-    env_id = real[0] if real else "MH-GAD-ML-202"
+    env_id = "MH-GAD-ML-202"   # /environment needs records; real leases answer 409
     env = call("GET", f"/leases/{env_id}/environment")
     check(f"environment {env_id}", "flags" in env, env.get("detail", "")[:70])
     sar = call("GET", "/sar/layers?aoi=MH_Chandrapur_coal")
