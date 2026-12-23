@@ -8,7 +8,7 @@ import { GeoCanvas, GeoPath, ScaleBar, boundsOf, useProj } from './GeoCanvas';
 import { RiskBadge, SimTag } from './leaseShared';
 
 type LeaseFeature = Feature<Polygon | MultiPolygon, LeaseProps>;
-const DISTRICTS = ['Chandrapur', 'Nagpur'];
+const DISTRICTS = ['Chandrapur', 'Gadchiroli', 'Nagpur'];
 
 function centroid(g: Polygon | MultiPolygon): Position {
   const ring = g.type === 'Polygon' ? g.coordinates[0] : g.coordinates[0][0];

@@ -2,7 +2,7 @@
 """Seed and smoke-check the demo through the public API (stdlib only, runs in WSL or Windows).
 
 1. Make sure the seed tables are loaded.
-2. Run change detection for Chandrapur (Sentinel-2 2024-01-08 vs 2025-12-28) unless a run exists.
+2. Run change detection for each demo district (same-season Sentinel-2 pairs in PAIRS) unless a run exists.
 3. Raise lease alerts and spread them over the guided flow so every role's inbox has one to open:
    CHD-101 stays with the mining officer, CHD-103 waits for the flying squad, CHD-102 waits for the
    Collector, and the quietest remaining alert is closed as no issue (Collector oversight tab).
@@ -25,10 +25,12 @@ ROOT = Path(__file__).resolve().parent.parent
 # The data pack may sit in data/ or one level down in data/Data.
 DATA = next((p for p in (ROOT / "data", ROOT / "data" / "Data") if (p / "05_sentinel2").is_dir()), ROOT / "data")
 S2 = DATA / "05_sentinel2"
+DISTRICTS = ("Chandrapur", "Gadchiroli", "Nagpur")
 # site -> scene pair and detector. Chandrapur keeps the rule its simulated leases were drawn around; elsewhere the
 # AI method is used, because the rule mistakes fallow fields for digging (1,200 ha of them at Nagpur).
 PAIRS = {
     "MH_Chandrapur_coal": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "baseline"),
+    "MH_Surjagarh_Gadchiroli_iron": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "baseline"),
     "MH_Nagpur_manganese": ("S2_2024-01-13_cc0.tif", "S2_2025-12-13_cc0.tif", "baseline"),
 }
 OUT = ROOT / "data" / "demo"
@@ -141,7 +143,7 @@ def main() -> int:
         ensure_change_run(aoi)
 
     print("==> Halt recommendations")
-    for district in ("Chandrapur", "Nagpur"):
+    for district in DISTRICTS:
         raised = call("POST", f"/lease-alerts/scan?district={district}")
         check(f"lease alerts raised ({district})", bool(raised["created"] or raised["already_open"]),
               f"{len(raised['created'])} new, {len(raised['already_open'])} already open")
@@ -160,8 +162,11 @@ def main() -> int:
     quiet = [r["lease_id"] for r in call("GET", "/lease-audit?district=Nagpur")["leases"]
              if r["lease_id"] == "MH-NGP-ML-302" and r["flags"] == ["no_change"]]
     check("compliant lease shows no change", len(quiet) == 1, ", ".join(quiet))
+    gad = {r["lease_id"]: r["flags"] for r in call("GET", "/lease-audit?district=Gadchiroli")["leases"]}
+    check("Gadchiroli: GAD-202 digging outside its lease", "outside_boundary_candidate" in gad.get("MH-GAD-ML-202", []),
+          ", ".join(f"{k[-3:] if 'ML' in k else k}={','.join(v)}" for k, v in gad.items()))
     risk = call("GET", "/risk")
-    check("risk ranking", risk["count"] == 6, ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
+    check("risk ranking", risk["count"] >= 3 * len(DISTRICTS), ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
                                                       for r in risk["leases"]))
     rec = call("GET", "/leases/MH-CHD-ML-102/reconciliation")
     check("reconciliation CHD-102", "over_quota" in rec["flags"],
@@ -171,7 +176,7 @@ def main() -> int:
     sar = call("GET", "/sar/layers?aoi=MH_Chandrapur_coal")
     check("SAR layers", sar["count"] > 0, f"{sar['count']} layers")
     OUT.mkdir(parents=True, exist_ok=True)
-    for district in ("Chandrapur", "Nagpur"):
+    for district in DISTRICTS:
         pdf = call("GET", f"/reports/executive?district={district}", raw=True)
         (OUT / f"report_{district.lower()}.pdf").write_bytes(pdf)
         check(f"executive report {district}", pdf.startswith(b"%PDF-"), f"data/demo/report_{district.lower()}.pdf")

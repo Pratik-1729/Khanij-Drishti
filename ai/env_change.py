@@ -1,7 +1,8 @@
-"""L5: vegetation, forest, bare-ground and water change in the 500 m ring around each demo lease (other leases left out).
+"""L5: vegetation, forest, bare-ground and water change in the 500 m ring around each lease (other leases left out).
 
 Writes 14_app_data/l5/env_change.csv (DATA_CONTRACT.md section 13) from real Sentinel-2 scenes. The lease outlines are
-SIMULATED, the change is not. Rules, on the earliest and latest clear dry-season scenes:
+SIMULATED, the change is not; real leases with a published outline (app/reference_leases) are measured the same way.
+Sites without Sentinel-2 scenes or a WorldCover tile in 07_landcover_water are skipped. Rules, on the earliest and latest clear dry-season scenes:
 
   vegetation loss  ESA WorldCover tree, shrub or grass; NDVI fell by more than 0.15 to below 0.45; the ground is not farmland
   forest loss      the same, tree class only
@@ -20,6 +21,7 @@ from scipy.ndimage import label
 from shapely.geometry import shape
 
 import common as c
+from app.lease_import import bundled_features
 from app.leases import lease_features
 
 RING_M, MIN_HA = 500, 0.5
@@ -61,8 +63,10 @@ def site_change(site):
 
 def main():
     out, sites = [], {}
-    every = gpd.GeoSeries([shape(f["geometry"]) for f in lease_features()], crs=4326)
-    for f in lease_features():
+    have = {a for a in c.SITES if (c.DATA / "07_landcover_water" / f"{a}_ESA_WorldCover_2021.tif").is_file()}
+    leases = [f for f in lease_features() + bundled_features()[0] if f["properties"].get("aoi_id") in have]
+    every = gpd.GeoSeries([shape(f["geometry"]) for f in leases], crs=4326)
+    for f in leases:
         p = f["properties"]
         s = sites.setdefault(p["aoi_id"], None) or site_change(p["aoi_id"])
         sites[p["aoi_id"]] = s

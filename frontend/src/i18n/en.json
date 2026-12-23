@@ -776,5 +776,11 @@
   "cam_gps_weak": "GPS is weak. Step into open sky for a better fix if you can.",
   "cam_no_gps": "No GPS fix",
   "cam_denied": "Camera permission was refused. Allow the camera for this site in the browser settings.",
-  "cam_failed": "The camera could not start"
+  "cam_failed": "The camera could not start",
+  "composite": "Colour",
+  "composite_natural": "Natural colour (RGB)",
+  "composite_false": "False colour",
+  "liss4_credit_natural": "LISS-IV 5 m © NRSC/ISRO (Bhoonidhi), natural colour with simulated blue (LISS-IV has no blue band)",
+  "s2_legend_natural": "Sentinel-2 10 m natural colour (red, green, blue) © ESA Copernicus",
+  "s2_legend_false": "Sentinel-2 10 m false colour (SWIR, NIR, green): vegetation green, bare ground and pits pink-brown"
 }

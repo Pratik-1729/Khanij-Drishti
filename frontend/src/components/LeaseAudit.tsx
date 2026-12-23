@@ -124,8 +124,8 @@ function LeaseMapPane({ row }: { row: AuditRow | null }) {
   </main>;
 }
 
-export function nearestS2(layers: Layer[], date: string | null): Layer | null {
-  const s2 = layers.filter((l) => l.kind === 's2_truecolor' && l.bounds && (l.cloud_pct ?? 0) < 20);
+export function nearestS2(layers: Layer[], date: string | null, kind = 's2_truecolor'): Layer | null {
+  const s2 = layers.filter((l) => l.kind === kind && l.bounds && (l.cloud_pct ?? 0) < 20);
   if (!s2.length) return null;
   if (!date) return s2.at(-1) ?? null;
   const target = Date.parse(date);

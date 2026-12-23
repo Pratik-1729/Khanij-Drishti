@@ -85,6 +85,8 @@ Kinds to use: `m1_mine_probability`, `m2_change`, `m3_riverbed_score`, `m5_ddsm`
 
 `liss4_falsecolor`: a LISS-IV 5 m false-colour scene (NIR, red, green) written by `ai/liss4_overlays.py` from the scenes `ai/prepare_liss4.py` prepared. Change review shows the earliest and latest of them as a "LISS-IV 5 m" before/after option next to Sentinel-2, with the credit "LISS-IV 5 m © NRSC/ISRO (Bhoonidhi)". The change mask and candidates still come from the Sentinel-2 run.
 
+`liss4_natural`: the same LISS-IV scene in natural colour, written next to it as `liss4nat_<date>.png`. LISS-IV has no blue band, so blue is simulated: R = red, G = (3 x green + NIR) / 4, B = green. Change review shows it by default and switches to `liss4_falsecolor` (and Sentinel-2 `s2_truecolor` to `s2_swir_falsecolor`) with its "Natural colour (RGB) / False colour" control.
+
 > Note: the existing figures in `09_derived_products/*.png` have titles and colour bars, so the API lists them as `overlay: false` (side-panel only). The Sentinel quicklooks are bare images and are used as map overlays with the AOI box as approximate bounds.
 
 ## 5. Metrics (CSV)
@@ -340,7 +342,10 @@ scales to 1.0 at 5 ha; no valid EC = 1.0; water change 0.6; EC cap and CTO lapse
 | record_id | optional id to cite; default `L5-<lease_id>` |
 | farmland_change_ha | optional, not read by the app: farmland that turned bare, left out of the figures above |
 
-The file now exists for all 9 leases (`ai/env_change.py`), measured from real scenes.
+The file now exists for all 9 simulated leases and the real leases with a published outline (Bhatadi, Surjagarh),
+measured by `ai/env_change.py` from real Sentinel-2 pairs. It needs `07_landcover_water/<aoi>_ESA_WorldCover_2021.tif`
+for each site (an AOI clip of the ESA WorldCover 2021 tile from the open bucket
+`https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/`); sites without one are skipped.
 
 **EC-condition checklist.** Six conditions (EC-01..EC-06); four have automatic checks (production cap,
 vegetation outside, water body, CTO), two are officer-only (green belt, compliance report).

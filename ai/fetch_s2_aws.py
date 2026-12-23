@@ -36,7 +36,7 @@ PREFIX = "sentinel-s2-l2a-cogs"
 BANDS = ["B02", "B03", "B04", "B08", "B8A", "B11", "B12"]
 L2A_OFFSET = 1000
 CLOUD_SCL = {3, 8, 9, 10}          # shadow, cloud medium/high, cirrus
-MGRS = {"MH_Nagpur_manganese": "44QLJ", "MH_Chandrapur_coal": "44QLH"}
+MGRS = {"MH_Nagpur_manganese": "44QLJ", "MH_Chandrapur_coal": "44QLH", "MH_Surjagarh_Gadchiroli_iron": "44QMG"}
 
 
 def _get(url: str) -> bytes:
@@ -122,12 +122,18 @@ def main() -> None:
         if not items:
             print(f"{day or y + '-' + m}: no scene on tile {tile}")
             continue
-        p, it = min(items, key=lambda t: t[1]["properties"].get("eo:cloud_cover", 100))
-        if it["properties"]["datetime"][:10] in have:
-            print(f"{it['properties']['datetime'][:10]}: already there")
-            continue
-        write(a.aoi, p, it, out_dir)
-        have.add(it["properties"]["datetime"][:10])
+        # Clearest first; a scene whose files are missing from the bucket (HTTP 404) is skipped for the next one.
+        for p, it in sorted(items, key=lambda t: t[1]["properties"].get("eo:cloud_cover", 100)):
+            if it["properties"]["datetime"][:10] in have:
+                print(f"{it['properties']['datetime'][:10]}: already there")
+                break
+            try:
+                write(a.aoi, p, it, out_dir)
+            except rasterio.errors.RasterioIOError as exc:
+                print(f"{it['properties']['datetime'][:10]}: skipped ({exc})")
+                continue
+            have.add(it["properties"]["datetime"][:10])
+            break
     (out_dir / "scenes.txt").write_text("\n".join(sorted(f.name for f in out_dir.glob("S2_*.tif"))) + "\n")
 
 

@@ -10,6 +10,7 @@ import { SwipeMap, type SwipeBasemap } from './SwipeMap';
 
 type Zoom = 'lease' | 'area';
 type Sensor = 's2' | 'liss4';
+type Composite = 'natural' | 'false';
 
 export default function ChangeReview({ district, officer, leaseId, onLease, theme }: {
   district: string; officer: string; leaseId: string | null; onLease: (id: string) => void; theme: 'light' | 'dark';
@@ -25,6 +26,7 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
   const [zoom, setZoom] = useState<Zoom>('lease');
   const [basemap, setBasemap] = useState<SwipeBasemap>('theme');
   const [sensor, setSensor] = useState<Sensor>('s2');
+  const [composite, setComposite] = useState<Composite>('natural');
   const [mapFailed, setMapFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -64,11 +66,17 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
   }, [aoi]);
 
   // LISS-IV 5 m pair (open data, NRSC/ISRO) when it has been prepared for this AOI: earliest = before, latest = after.
-  const liss = useMemo(() => layers.filter((l) => l.kind === 'liss4_falsecolor' && l.bounds && l.acq_date)
-    .sort((a, b) => (a.acq_date ?? '').localeCompare(b.acq_date ?? '')), [layers]);
+  // Natural colour (RGB) by default; LISS-IV has no blue band, so its natural colour is simulated (see liss4_overlays.py).
+  const liss = useMemo(() => {
+    const of = (kind: string) => layers.filter((l) => l.kind === kind && l.bounds && l.acq_date)
+      .sort((a, b) => (a.acq_date ?? '').localeCompare(b.acq_date ?? ''));
+    const nat = of('liss4_natural');
+    return composite === 'natural' && nat.length >= 2 ? nat : of('liss4_falsecolor');
+  }, [layers, composite]);
+  const s2Kind = composite === 'natural' ? 's2_truecolor' : 's2_swir_falsecolor';
   const useLiss = sensor === 'liss4' && liss.length >= 2;
-  const before = useMemo(() => useLiss ? liss[0] : nearestS2(layers, run?.before_date ?? null), [useLiss, liss, layers, run]);
-  const after = useMemo(() => useLiss ? liss.at(-1) ?? null : nearestS2(layers, run?.after_date ?? null), [useLiss, liss, layers, run]);
+  const before = useMemo(() => useLiss ? liss[0] : nearestS2(layers, run?.before_date ?? null, s2Kind), [useLiss, liss, layers, run, s2Kind]);
+  const after = useMemo(() => useLiss ? liss.at(-1) ?? null : nearestS2(layers, run?.after_date ?? null, s2Kind), [useLiss, liss, layers, run, s2Kind]);
   const beforeDate = useLiss ? before?.acq_date : before?.acq_date ?? run?.before_date;
   const afterDate = useLiss ? after?.acq_date : after?.acq_date ?? run?.after_date;
   const areaBounds = (run?.overlay?.bounds_wgs84 ?? after?.bounds ?? null) as Bounds | null;
@@ -123,6 +131,10 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
             {(['s2', 'liss4'] as Sensor[]).map((k) => <button key={k} type="button" className={sensor === k ? 'on' : ''} aria-pressed={sensor === k}
               onClick={() => setSensor(k)}>{t(k === 's2' ? 'sensor_s2' : 'sensor_liss4')}</button>)}
           </div>}
+          <div className="seg" role="group" aria-label={t('composite')}>
+            {(['natural', 'false'] as Composite[]).map((k) => <button key={k} type="button" className={composite === k ? 'on' : ''} aria-pressed={composite === k}
+              onClick={() => setComposite(k)}>{t(k === 'natural' ? 'composite_natural' : 'composite_false')}</button>)}
+          </div>
           {!mapFailed && <div className="seg" role="group" aria-label={t('basemap')}>
             {(['theme', 'satellite'] as SwipeBasemap[]).map((b) => <button key={b} type="button" className={basemap === b ? 'on' : ''} aria-pressed={basemap === b}
               onClick={() => setBasemap(b)}>{t(b === 'theme' ? 'basemap_theme' : 'basemap_satellite')}</button>)}
@@ -164,7 +176,7 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
           <span><i className="lg-ring" />{t('audit_ring')}</span>
           <span><i className="lg-mask" />{t('change_mask')}</span>
           <span><i className="lg-sel" />{t('selected')}</span>
-          {useLiss && <span className="credit">{t('liss4_credit')}</span>}
+          <span className="credit">{t(useLiss ? (before?.kind === 'liss4_natural' ? 'liss4_credit_natural' : 'liss4_credit') : (composite === 'natural' ? 's2_legend_natural' : 's2_legend_false'))}</span>
         </div>
         {useLiss && run && <div className="uncertainty swipe-note"><Info size={14} />{t('liss4_mask_note')}</div>}
       </main>

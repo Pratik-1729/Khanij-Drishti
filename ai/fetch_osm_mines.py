@@ -2,7 +2,7 @@
 
 No .osh history file is needed: Overpass keeps OSM history and answers a query for any past date.
 
-    python ai/fetch_osm_mines.py                                   # Chandrapur + Nagpur, 2024-01-01 and 2025-12-31
+    python ai/fetch_osm_mines.py                                   # Chandrapur, Gadchiroli, Nagpur; 2024-01-01 and 2025-12-31
     python ai/fetch_osm_mines.py --aoi MH_Nagpur_manganese --dates 2023-01-01 2024-06-30
 
 Writes data/14_app_data/osm_mines/<aoi>/osm_mines_<date>.geojson (EPSG:4326) and a summary of what was added,
@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "api"))
 from app.aois import bbox  # noqa: E402
 
 ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
-DEMO_AOIS = ["MH_Chandrapur_coal", "MH_Nagpur_manganese"]
+DEMO_AOIS = ["MH_Chandrapur_coal", "MH_Surjagarh_Gadchiroli_iron", "MH_Nagpur_manganese"]
 SELECTORS = ['["landuse"="quarry"]', '["industrial"="mine"]', '["man_made"="spoil_heap"]',
              '["landuse"="landfill"]["landfill"~"mine|overburden"]', '["landuse"="industrial"]["name"~"[Mm]ine|[Cc]olliery|OCP|MOIL|WCL"]']
 
