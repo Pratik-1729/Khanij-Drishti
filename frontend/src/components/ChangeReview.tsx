@@ -9,6 +9,7 @@ import { ReviewState, SimTag, ha } from './leaseShared';
 import { SwipeMap, type SwipeBasemap } from './SwipeMap';
 
 type Zoom = 'lease' | 'area';
+type Sensor = 's2' | 'liss4';
 
 export default function ChangeReview({ district, officer, leaseId, onLease, theme }: {
   district: string; officer: string; leaseId: string | null; onLease: (id: string) => void; theme: 'light' | 'dark';
@@ -23,6 +24,7 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
   const [showMask, setShowMask] = useState(true);
   const [zoom, setZoom] = useState<Zoom>('lease');
   const [basemap, setBasemap] = useState<SwipeBasemap>('theme');
+  const [sensor, setSensor] = useState<Sensor>('s2');
   const [mapFailed, setMapFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -61,8 +63,14 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
     return () => { live = false; };
   }, [aoi]);
 
-  const before = useMemo(() => nearestS2(layers, run?.before_date ?? null), [layers, run]);
-  const after = useMemo(() => nearestS2(layers, run?.after_date ?? null), [layers, run]);
+  // LISS-IV 5 m pair (open data, NRSC/ISRO) when it has been prepared for this AOI: earliest = before, latest = after.
+  const liss = useMemo(() => layers.filter((l) => l.kind === 'liss4_falsecolor' && l.bounds && l.acq_date)
+    .sort((a, b) => (a.acq_date ?? '').localeCompare(b.acq_date ?? '')), [layers]);
+  const useLiss = sensor === 'liss4' && liss.length >= 2;
+  const before = useMemo(() => useLiss ? liss[0] : nearestS2(layers, run?.before_date ?? null), [useLiss, liss, layers, run]);
+  const after = useMemo(() => useLiss ? liss.at(-1) ?? null : nearestS2(layers, run?.after_date ?? null), [useLiss, liss, layers, run]);
+  const beforeDate = useLiss ? before?.acq_date : before?.acq_date ?? run?.before_date;
+  const afterDate = useLiss ? after?.acq_date : after?.acq_date ?? run?.after_date;
   const areaBounds = (run?.overlay?.bounds_wgs84 ?? after?.bounds ?? null) as Bounds | null;
   const leaseBounds = useMemo(() => detail ? boundsOf([detail.audit_buffer.geometry, ...(cands?.features.map((f) => f.geometry) ?? [])], 0.15) : null, [detail, cands]);
   const bounds = zoom === 'area' && areaBounds ? areaBounds : leaseBounds;
@@ -111,11 +119,15 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
           </div>
           <label className="map-toggle"><input type="checkbox" checked={showMask} onChange={(e) => setShowMask(e.target.checked)}
             disabled={!run?.overlay} />{t('change_mask')}</label>
+          {liss.length >= 2 && <div className="seg" role="group" aria-label={t('imagery_source')}>
+            {(['s2', 'liss4'] as Sensor[]).map((k) => <button key={k} type="button" className={sensor === k ? 'on' : ''} aria-pressed={sensor === k}
+              onClick={() => setSensor(k)}>{t(k === 's2' ? 'sensor_s2' : 'sensor_liss4')}</button>)}
+          </div>}
           {!mapFailed && <div className="seg" role="group" aria-label={t('basemap')}>
             {(['theme', 'satellite'] as SwipeBasemap[]).map((b) => <button key={b} type="button" className={basemap === b ? 'on' : ''} aria-pressed={basemap === b}
               onClick={() => setBasemap(b)}>{t(b === 'theme' ? 'basemap_theme' : 'basemap_satellite')}</button>)}
           </div>}
-          <span className="swipe-dates"><Satellite size={14} />{t('before')} <b>{before?.acq_date ?? run?.before_date ?? '–'}</b> · {t('after')} <b>{after?.acq_date ?? run?.after_date ?? '–'}</b></span>
+          <span className="swipe-dates"><Satellite size={14} />{t('before')} <b>{beforeDate ?? '–'}</b> · {t('after')} <b>{afterDate ?? '–'}</b></span>
         </div>
         {!bounds || !detail ? <div className="pane-empty">{run === null && aoi ? t('no_satellite_run') : t('loading')}</div> : !mapFailed ? <div className="swipe-stage">
           <SwipeMap theme={theme} basemap={basemap} bounds={bounds}
@@ -124,8 +136,8 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
             mask={run?.overlay?.bounds_wgs84 ? { url: fileUrl(run.overlay.url), bounds: run.overlay.bounds_wgs84 as Bounds } : null}
             showMask={showMask} lease={detail.lease.geometry} ring={detail.audit_buffer.geometry} candidates={cands}
             selected={selected} onSelect={setSelected} split={split} onSplit={setSplit}
-            beforeLabel={`${t('before')} ${before?.acq_date ?? run?.before_date ?? ''}`}
-            afterLabel={`${t('after')} ${after?.acq_date ?? run?.after_date ?? ''}`} onFail={() => setMapFailed(true)} />
+            beforeLabel={`${t('before')} ${beforeDate ?? ''}`}
+            afterLabel={`${t('after')} ${afterDate ?? ''}`} onFail={() => setMapFailed(true)} />
         </div> : <div className="swipe-stage">
           <GeoCanvas bounds={bounds} label={t('before_after')}>
             <defs><clipPath id="kd-after-clip"><rect x={splitX} y={0} width={1000} height={5000} /></clipPath></defs>
@@ -152,7 +164,9 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
           <span><i className="lg-ring" />{t('audit_ring')}</span>
           <span><i className="lg-mask" />{t('change_mask')}</span>
           <span><i className="lg-sel" />{t('selected')}</span>
+          {useLiss && <span className="credit">{t('liss4_credit')}</span>}
         </div>
+        {useLiss && run && <div className="uncertainty swipe-note"><Info size={14} />{t('liss4_mask_note')}</div>}
       </main>
       <aside className="pane detail-pane" aria-label={t('candidates')}>
         <div className="panel-heading"><h2>{t('candidates')}</h2>

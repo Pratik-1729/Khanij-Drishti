@@ -484,3 +484,6 @@
 .ai-layer-tools { display: flex; flex-direction: column; gap: 6px; max-width: 250px; }
 .ai-layer-tools small { padding: 4px 8px; border-radius: 6px; background: var(--card); color: var(--foreground); }
 .alerts-map .twin-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 24px); }
+
+.geo-legend .credit { margin-left:auto; color:var(--muted-foreground); }
+.swipe-note { margin:6px 12px 0; }

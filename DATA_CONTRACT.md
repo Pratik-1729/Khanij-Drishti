@@ -83,6 +83,8 @@ A PNG must be the **bare image** (no title, axes or colour bar), north-up, so it
 
 Kinds to use: `m1_mine_probability`, `m2_change`, `m3_riverbed_score`, `m5_ddsm`.
 
+`liss4_falsecolor`: a LISS-IV 5 m false-colour scene (NIR, red, green) written by `ai/liss4_overlays.py` from the scenes `ai/prepare_liss4.py` prepared. Change review shows the earliest and latest of them as a "LISS-IV 5 m" before/after option next to Sentinel-2, with the credit "LISS-IV 5 m © NRSC/ISRO (Bhoonidhi)". The change mask and candidates still come from the Sentinel-2 run.
+
 > Note: the existing figures in `09_derived_products/*.png` have titles and colour bars, so the API lists them as `overlay: false` (side-panel only). The Sentinel quicklooks are bare images and are used as map overlays with the AOI box as approximate bounds.
 
 ## 5. Metrics (CSV)

@@ -553,5 +553,10 @@
   "ai_screening_note": "Screening only; an officer must check",
   "ai_m1_mine_probability": "Mines found (M1)",
   "ai_m2_change": "New mine area (M2)",
-  "ai_m3_riverbed_score": "River sand disturbance (M3)"
+  "ai_m3_riverbed_score": "River sand disturbance (M3)",
+  "imagery_source": "Imagery",
+  "sensor_s2": "Sentinel-2 10 m",
+  "sensor_liss4": "LISS-IV 5 m",
+  "liss4_credit": "LISS-IV 5 m © NRSC/ISRO (Bhoonidhi), false colour: vegetation red",
+  "liss4_mask_note": "The change mask and candidates come from the Sentinel-2 run. LISS-IV is for checking them by eye; its dates differ from the run."
 }
