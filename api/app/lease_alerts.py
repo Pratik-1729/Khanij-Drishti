@@ -21,11 +21,14 @@ from psycopg.types.json import Jsonb
 from .audit import lease_audit
 from .cases import NotFound, WorkflowError, _audit, decide_halt, lease_risk
 from .db import cursor, one, rows
+from .storage import get_object, put_derived_object
 
 OPEN = ("officer_review", "field_check", "awaiting_collector")
 OWNER = {"officer_review": "officer", "field_check": "squad", "awaiting_collector": "collector"}
 OFFICER_STEPS = ("alert", "boundary", "volume", "records", "environment", "decide")
 SQUAD_CHECKS = ("digging_seen", "machines_present", "vehicles_loading", "pillars_found")
+PHOTO_MAX_BYTES = 15 * 1024 * 1024
+PHOTO_TYPES = {b"\xff\xd8\xff": ("image/jpeg", "jpg"), b"\x89PNG": ("image/png", "png")}
 
 
 def _reason(lease: dict, risk: dict | None) -> dict[str, Any]:
@@ -102,6 +105,7 @@ def get_alert(alert_id: str) -> dict[str, Any]:
     if not a:
         raise NotFound("lease alert not found")
     a["owner_role"] = OWNER.get(a["stage"])
+    a["field_photos"] = [{k: v for k, v in p.items() if k != "object_key"} for p in a.get("field_photos") or []]
     a["history"] = rows("""SELECT at, actor, action, detail FROM audit_log
                            WHERE entity='lease_alert' AND entity_id=%s ORDER BY at, event_id""", (alert_id,))
     return a
@@ -162,7 +166,7 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
         if data.get("illegal_activity_seen") not in (True, False):
             raise WorkflowError("Say whether illegal activity was seen (yes or no).")
         report.update({"illegal_activity_seen": data["illegal_activity_seen"], "note": note, "by": actor,
-                       "photos": data.get("photos") or []})
+                       "photos": [p["photo_id"] for p in (a.get("field_photos") or [])]})
         with cursor() as cur:
             _move(cur, alert_id, actor, "field_report_submitted", "officer_review",
                   {"illegal_activity_seen": report["illegal_activity_seen"]}, field_report=report)
@@ -217,3 +221,54 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
     else:
         raise WorkflowError(f"Unknown action '{action}'.")
     return get_alert(alert_id)
+
+
+# ---------------------------------------------------------------- flying squad photos
+def add_photo(alert_id: str, payload: bytes, filename: str | None, taken_by: str | None,
+              lat: float | None, lon: float | None) -> dict[str, Any]:
+    """Keep one field photo privately (MinIO, SHA-256). Only while the alert is with the flying squad."""
+    import hashlib
+    from datetime import datetime, timezone
+    from uuid import uuid4
+    a = get_alert(alert_id)
+    if a["stage"] != "field_check":
+        raise WorkflowError("Photos can be added only while the flying squad has the alert.")
+    if not payload:
+        raise WorkflowError("The photo is empty.")
+    if len(payload) > PHOTO_MAX_BYTES:
+        raise WorkflowError("A photo must be 15 MB or smaller.")
+    kind = next((v for k, v in PHOTO_TYPES.items() if payload.startswith(k)), None)
+    if not kind:
+        raise WorkflowError("Only JPEG or PNG photos are accepted.")
+    if (lat is None) != (lon is None) or (lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180)):
+        raise WorkflowError("Give both latitude and longitude, or neither.")
+    photo_id = uuid4().hex[:12]
+    key = f"field/{alert_id}/{photo_id}.{kind[1]}"
+    sha = put_derived_object(key, payload, kind[0])
+    if sha != hashlib.sha256(payload).hexdigest():
+        raise WorkflowError("Photo hash mismatch after upload.")
+    photo = {"photo_id": photo_id, "object_key": key, "media_type": kind[0], "sha256": sha, "size_bytes": len(payload),
+             "filename": (filename or "")[:120], "lat": lat, "lon": lon,
+             "taken_by": (taken_by or "").strip() or "Flying squad",
+             "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    with cursor() as cur:
+        cur.execute("UPDATE lease_alerts SET field_photos = field_photos || %s::jsonb, updated_at=now() WHERE alert_id=%s",
+                    (Jsonb([photo]), alert_id))
+        _audit(cur, photo["taken_by"], "lease_alert", alert_id, "photo_added",
+               {"photo_id": photo_id, "sha256": sha, "lat": lat, "lon": lon})
+    return {k: v for k, v in photo.items() if k != "object_key"}
+
+
+def photo_bytes(alert_id: str, photo_id: str) -> tuple[bytes, str]:
+    row = one("SELECT field_photos FROM lease_alerts WHERE alert_id=%s", (alert_id,))
+    if not row:
+        raise NotFound("lease alert not found")
+    p = next((p for p in row["field_photos"] or [] if p["photo_id"] == photo_id), None)
+    if not p:
+        raise NotFound("photo not found")
+    obj = get_object(p["object_key"])
+    try:
+        return obj.read(), p["media_type"]
+    finally:
+        obj.close()
+        obj.release_conn()

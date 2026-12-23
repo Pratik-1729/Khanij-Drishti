@@ -288,9 +288,13 @@ export interface FieldReport {
 }
 export interface LeaseAlert extends Omit<LeaseAlertSummary, 'has_field_report'> {
   steps: Partial<Record<OfficerStep, { answer: string | null; note: string | null; by: string }>>;
-  field_report: FieldReport | null; rec_id: string | null; owner_role: 'officer' | 'squad' | 'collector' | null;
+  field_report: FieldReport | null; field_photos: FieldPhoto[]; rec_id: string | null; owner_role: 'officer' | 'squad' | 'collector' | null;
   valid_from: string | null; valid_to: string | null;
   history: { at: string; actor: string; action: string; detail: Record<string, unknown> }[];
+}
+export interface FieldPhoto {
+  photo_id: string; media_type: string; sha256: string; size_bytes: number; filename: string;
+  lat: number | null; lon: number | null; taken_by: string; uploaded_at: string;
 }
 export interface AlertActionBody { action: string; actor?: string; note?: string; data?: Record<string, unknown> }
 export const alertApi = {
@@ -300,4 +304,18 @@ export const alertApi = {
     get<LeaseAlertSummary[]>('/lease-alerts', { stage, district, outcome }),
   get: (id: string) => get<LeaseAlert>(`/lease-alerts/${encodeURIComponent(id)}`),
   act: (id: string, body: AlertActionBody) => send<LeaseAlert>('POST', `/lease-alerts/${encodeURIComponent(id)}/actions`, body),
+  photoUrl: (id: string, photoId: string) => `${BASE}/lease-alerts/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}`,
+  addPhoto: async (id: string, file: File, takenBy: string, pos: { lat: number; lon: number } | null) => {
+    const form = new FormData();
+    form.set('photo', file);
+    form.set('taken_by', takenBy);
+    if (pos) { form.set('lat', String(pos.lat)); form.set('lon', String(pos.lon)); }
+    const res = await fetch(`${BASE}/lease-alerts/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form });
+    if (!res.ok) {
+      let detail = `${res.status} ${res.statusText}`;
+      try { const j = await res.json(); if (j?.detail) detail = String(j.detail); } catch { /* not JSON */ }
+      throw new Error(detail);
+    }
+    return res.json() as Promise<FieldPhoto>;
+  },
 };

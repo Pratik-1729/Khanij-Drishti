@@ -77,3 +77,45 @@
 .decide-option:disabled { opacity:.55; cursor:not-allowed; }
 .decide-option:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 @media (max-width:900px) { .decide-page { grid-template-columns:1fr; } .guided-steps { margin-left:0; } }
+
+/* Flying squad visit: works on a phone in the field. */
+.field-request { padding:9px 12px; border-left:3px solid var(--primary); border-radius:8px; background:var(--card); font-size:13px; }
+.squad-body { display:flex; flex:1; min-height:0; flex-direction:column; overflow:auto; }
+.squad-site { display:grid; flex:1; min-height:0; grid-template-columns:minmax(0,1fr) minmax(280px,360px); gap:11px; }
+.squad-map { position:relative; display:flex; min-height:300px; flex-direction:column; overflow:hidden; }
+.squad-map .geo-canvas { flex:1; width:100%; min-height:0; }
+.squad-goto, .squad-check { display:flex; flex-direction:column; gap:12px; padding:16px; }
+.squad-goto h2, .squad-check h2 { display:flex; align-items:center; gap:8px; margin:0; font-size:16px; }
+.squad-coords { margin:0; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+.squad-goto .btn { align-self:flex-start; min-height:42px !important; font-size:14px !important; }
+.small { font-size:12px; }
+.squad-check { max-width:760px; overflow:auto; }
+.squad-checks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.squad-toggle { display:flex; align-items:center; gap:10px; min-height:48px; padding:0 14px; border:1px solid var(--border); border-radius:10px;
+  background:var(--card); font-size:14px; font-weight:600; cursor:pointer; }
+.squad-toggle input { width:20px; height:20px; accent-color:var(--primary); }
+.squad-toggle.on { border-color:var(--primary); background:var(--secondary); }
+.squad-illegal { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; border:0; font-size:14px; font-weight:600; }
+.squad-illegal .seg button { min-width:90px; padding:11px 16px; font-size:14px; }
+.squad-illegal .seg button.on { color:var(--primary-foreground); background:var(--primary); }
+.squad-photos { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.squad-photos .btn { min-height:44px !important; font-size:14px !important; }
+.photo-strip { display:flex; flex-wrap:wrap; gap:6px; }
+.photo-strip img { width:96px; height:72px; object-fit:cover; border:1px solid var(--border); border-radius:8px; }
+.photo-strip.small img { width:48px; height:36px; border-radius:6px; }
+.squad-submit { align-self:flex-start; min-height:46px !important; padding:0 18px !important; font-size:15px !important; }
+@media (max-width:760px) {
+  .squad-site { grid-template-columns:1fr; }
+  .squad-map { min-height:260px; }
+  .squad-checks { grid-template-columns:1fr; }
+  .guided-head .guided-steps { width:100%; }
+  .squad-foot .guided-question { min-width:0; }
+}
+@media (max-width:620px) {
+  /* On a phone the role picker stays: it is how the flying squad reaches its inbox (no sign-in). */
+  .app-shell.guided .role-preview:not(.district-select) { display:flex; }
+  .app-shell.guided .role-preview select { max-width:130px; }
+  .app-shell.guided .global-search, .app-shell.guided .mode-toggle span { display:none; }
+  .inbox-card { flex-direction:column; align-items:stretch; }
+  .inbox-card-side { justify-content:space-between; }
+}

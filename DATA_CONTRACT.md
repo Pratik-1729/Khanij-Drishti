@@ -468,3 +468,6 @@ There is no sign-in and no role check on the server: any caller may send any act
 - `GET /lease-alerts?stage=&district=&outcome=` lists alerts, highest risk and largest outside change first.
 - `GET /lease-alerts/{id}` returns the alert with `steps`, `field_report`, `case_id` and `history` (from `audit_log`).
 - `POST /lease-alerts/{id}/actions` with `{"action", "actor"?, "note"?, "data"?}`.
+- `POST /lease-alerts/{id}/photos` (multipart `photo` JPEG/PNG up to 15 MB, `taken_by`, `lat`, `lon`): only at
+  `field_check`. Kept privately in MinIO at `field/<alert_id>/<photo_id>.<ext>` with its SHA-256; listed in
+  `field_photos` and by id in `field_report.photos`. `GET /lease-alerts/{id}/photos/{photo_id}` returns it.

@@ -103,6 +103,28 @@ class LeaseAlertFlowTests(unittest.TestCase):
         from api.app.db import one
         self.assertEqual(one("SELECT status FROM halt_recommendations WHERE lease_id=%s", (a,))["status"], "rejected")
 
+    def test_field_photos_are_hashed_and_listed_on_the_report(self):
+        a = self.leases[0]["lease_id"]
+        alert_id = self._scan({a})["created"][0]["alert_id"]
+        jpeg = b"\xff\xd8\xff\xe0" + b"x" * 100
+        with self.assertRaises(WorkflowError):          # not with the squad yet
+            lease_alerts.add_photo(alert_id, jpeg, "pit.jpg", "Squad", 19.9, 79.3)
+        lease_alerts.act(alert_id, "send_to_squad", "Officer", "Photograph the east pit edge")
+        with self.assertRaises(WorkflowError):
+            lease_alerts.add_photo(alert_id, b"GIF89a....", "x.gif", "Squad", None, None)
+        stored = {}
+        with patch.object(lease_alerts, "put_derived_object",
+                          side_effect=lambda k, data, t: stored.setdefault(k, data) and __import__("hashlib").sha256(data).hexdigest()):
+            photo = lease_alerts.add_photo(alert_id, jpeg, "pit.jpg", "Squad", 19.9, 79.3)
+        self.assertEqual(photo["media_type"], "image/jpeg")
+        self.assertNotIn("object_key", photo)
+        self.assertEqual(len(photo["sha256"]), 64)
+        got = lease_alerts.act(alert_id, "submit_field", "Squad", "Fresh cut seen",
+                               {"digging_seen": True, "illegal_activity_seen": True})
+        self.assertEqual(got["field_report"]["photos"], [photo["photo_id"]])
+        self.assertEqual(got["field_photos"][0]["lat"], 19.9)
+        self.assertNotIn("object_key", got["field_photos"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

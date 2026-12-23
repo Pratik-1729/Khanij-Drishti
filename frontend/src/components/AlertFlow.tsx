@@ -1,6 +1,8 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, ClipboardCheck, Inbox, Info, Send, ShieldAlert, XCircle } from 'lucide-react';
-import { alertApi, caseApi, type LeaseAlert, type LeaseAlertSummary, type LeaseRisk, type OfficerStep } from '../api';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Camera, Check, ClipboardCheck, ExternalLink, Inbox, Info, MapPin, Send, ShieldAlert, XCircle } from 'lucide-react';
+import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
+import { alertApi, caseApi, leaseApi, type CandidateProps, type FieldPhoto, type LeaseAlert, type LeaseAlertSummary, type LeaseDetail, type LeaseRisk, type OfficerStep } from '../api';
+import { GeoCanvas, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
 import { useI18n } from '../i18n';
 import type { Role } from './TopBar';
 import { FlagChip, LeaseTag, RiskBadge, ha } from './leaseShared';
@@ -32,10 +34,11 @@ export default function AlertFlow({ role, district, theme, officer }: {
   const [open, setOpen] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => { setOpen(null); }, [role, district]);
+  const exit = (msg: string | null) => { setOpen(null); setNotice(msg); };
   if (open && role === 'officer') {
-    return <OfficerCase alertId={open} district={district} theme={theme} officer={officer}
-      onExit={(msg) => { setOpen(null); setNotice(msg); }} />;
+    return <OfficerCase alertId={open} district={district} theme={theme} officer={officer} onExit={exit} />;
   }
+  if (open && role === 'squad') return <SquadVisit alertId={open} onExit={exit} />;
   return <RoleInbox role={role} district={district} notice={notice} onOpen={(id) => { setNotice(null); setOpen(id); }} />;
 }
 
@@ -57,7 +60,7 @@ function RoleInbox({ role, district, notice, onOpen }: {
       .catch((e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [role, district]);
-  const guided = role === 'officer';
+  const guided = role !== 'collector';
   return <section className="screen-page guided-inbox">
     <header className="screen-heading">
       <div>
@@ -193,7 +196,169 @@ function FieldReportBar({ alert }: { alert: LeaseAlert }) {
     <strong>{t('field_report')}:</strong>
     <span>{r.illegal_activity_seen ? t('field_illegal_yes') : t('field_illegal_no')}</span>
     {r.note && <span className="muted">“{r.note}” · {r.by}</span>}
+    {alert.field_photos.length > 0 && <PhotoStrip alertId={alert.alert_id} photos={alert.field_photos} small />}
   </div>;
+}
+
+function PhotoStrip({ alertId, photos, small }: { alertId: string; photos: FieldPhoto[]; small?: boolean }) {
+  return <span className={`photo-strip ${small ? 'small' : ''}`}>
+    {photos.map((p) => <a key={p.photo_id} href={alertApi.photoUrl(alertId, p.photo_id)} target="_blank" rel="noreferrer"
+      title={`${p.taken_by} · ${p.lat != null ? `${p.lat.toFixed(5)}, ${p.lon!.toFixed(5)}` : 'no GPS'} · SHA-256 ${p.sha256.slice(0, 12)}…`}>
+      <img src={alertApi.photoUrl(alertId, p.photo_id)} alt={p.filename || p.photo_id} loading="lazy" /></a>)}
+  </span>;
+}
+
+// ------------------------------------------------------------------ flying squad: three steps per site visit
+const SQUAD_STEPS = ['site', 'check', 'submit'] as const;
+type SquadStep = typeof SQUAD_STEPS[number];
+const CHECKS = ['digging_seen', 'machines_present', 'vehicles_loading', 'pillars_found'] as const;
+const SQUAD = 'Flying squad';
+
+function currentPosition(): Promise<{ lat: number; lon: number } | null> {
+  if (!('geolocation' in navigator)) return Promise.resolve(null);
+  return new Promise((done) => navigator.geolocation.getCurrentPosition(
+    (p) => done({ lat: p.coords.latitude, lon: p.coords.longitude }), () => done(null), { timeout: 6000, maximumAge: 60000 }));
+}
+
+function SquadVisit({ alertId, onExit }: { alertId: string; onExit: (msg: string | null) => void }) {
+  const { t } = useI18n();
+  const [alert, setAlert] = useState<LeaseAlert | null>(null);
+  const [geo, setGeo] = useState<{ detail: LeaseDetail; cands: FeatureCollection<Polygon | MultiPolygon, CandidateProps> | null } | null>(null);
+  const [step, setStep] = useState<SquadStep>('site');
+  const [checks, setChecks] = useState<Record<string, boolean>>({});
+  const [illegal, setIllegal] = useState<boolean | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { alertApi.get(alertId).then(setAlert).catch((e: Error) => setError(e.message)); }, [alertId]);
+  useEffect(() => {
+    if (!alert) return;
+    Promise.all([leaseApi.lease(alert.lease_id), leaseApi.candidates(alert.lease_id).catch(() => null)])
+      .then(([detail, cands]) => setGeo({ detail, cands })).catch(() => setGeo(null));
+  }, [alert?.lease_id]);
+  const bounds = useMemo(() => geo ? boundsOf([geo.detail.audit_buffer.geometry, geo.detail.lease.geometry], 0.12) : null, [geo]);
+  // Where to go: the largest change patch outside the lease, else the middle of the lease.
+  const target = useMemo(() => {
+    if (!geo || !bounds) return null;
+    const outside = (geo.cands?.features ?? []).filter((f) => f.properties.location === 'outside')
+      .sort((a, b) => b.properties.area_m2 - a.properties.area_m2)[0];
+    const bb = outside ? boundsOf([outside.geometry], 0) : boundsOf([geo.detail.lease.geometry], 0);
+    if (!bb) return null;
+    return { lat: (bb[1] + bb[3]) / 2, lon: (bb[0] + bb[2]) / 2, what: outside ? outside.properties.candidate_id : null };
+  }, [geo, bounds]);
+
+  if (error && !alert) return <section className="screen-page"><div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div></section>;
+  if (!alert) return <section className="screen-page"><div className="pane-empty">{t('loading')}</div></section>;
+  const idx = SQUAD_STEPS.indexOf(step);
+
+  const addPhotos = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true); setError(null);
+    const pos = await currentPosition();
+    try {
+      for (const f of Array.from(files)) await alertApi.addPhoto(alertId, f, SQUAD, pos);
+      setAlert(await alertApi.get(alertId));
+    } catch (e) { setError((e as Error).message); }
+    setBusy(false);
+    if (file.current) file.current.value = '';
+  };
+  const submit = async () => {
+    setError(null);
+    if (illegal === null) { setError(t('squad_need_answer')); setStep('check'); return; }
+    setBusy(true);
+    try {
+      await alertApi.act(alertId, { action: 'submit_field', actor: SQUAD, note: note.trim() || undefined,
+        data: { ...checks, illegal_activity_seen: illegal } });
+      onExit(`${alert.lease_id}: ${t('done_field')}`);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+
+  return <section className="screen-page guided-case squad-visit">
+    <header className="guided-head">
+      <button type="button" className="btn ghost" onClick={() => onExit(null)}><ArrowLeft size={14} />{t('back_to_inbox')}</button>
+      <div className="guided-title">
+        <strong>{alert.lease_id}</strong><LeaseTag simulated={alert.simulated} quality={alert.boundary_quality} />
+        <span className="muted">{alert.lessee ?? '–'} · {alert.mineral ?? '–'}</span>
+      </div>
+      <ol className="guided-steps" aria-label={t('guided_steps')}>
+        {SQUAD_STEPS.map((s, i) => <li key={s} className={s === step ? 'on' : i < idx ? 'done' : ''}>
+          <button type="button" onClick={() => setStep(s)} aria-current={s === step ? 'step' : undefined}>
+            <span className="guided-step-n">{i < idx ? <Check size={12} /> : i + 1}</span>{t(`squad_step_${s}` as Key)}</button>
+        </li>)}
+      </ol>
+    </header>
+    {alert.field_request && <div className="field-request" role="note"><strong>{t('officer_asks')}:</strong> {alert.field_request}</div>}
+    {error && <div className="error" role="alert"><Info size={16} />{error}</div>}
+    <div className="squad-body">
+      {step === 'site' && <div className="squad-site">
+        <div className="pane squad-map">
+          {bounds && geo ? <GeoCanvas bounds={bounds} label={`${t('lease_map')} ${alert.lease_id}`}>
+            <rect className="geo-bg" x={0} y={0} width={1000} height={5000} />
+            <GeoPath geometry={geo.detail.audit_buffer.geometry} className="geo-ring" title={t('audit_ring')} />
+            <GeoPath geometry={geo.detail.lease.geometry} className="geo-lease" title={alert.lease_id} />
+            {geo.cands?.features.map((f) => <GeoPath key={f.properties.candidate_id} geometry={f.geometry}
+              className={`geo-cand ${f.properties.location}`} title={`${f.properties.candidate_id} · ${ha(f.properties.area_m2)} ha`} />)}
+            <ScaleBar bounds={bounds} />
+          </GeoCanvas> : <div className="pane-empty">{t('loading')}</div>}
+          <div className="geo-legend"><span><i className="lg-lease" />{t('lease_boundary')}</span>
+            <span><i className="lg-ring" />{t('audit_ring')}</span><span><i className="lg-out" />{t('change_outside')}</span></div>
+        </div>
+        <div className="pane squad-goto">
+          <h2><MapPin size={18} />{t('squad_go_to')}</h2>
+          {target ? <>
+            <p className="squad-coords">{target.lat.toFixed(5)}° N, {target.lon.toFixed(5)}° E</p>
+            <p className="muted">{target.what ? `${t('squad_patch')} ${target.what}` : t('squad_lease_centre')}</p>
+            <a className="btn primary" href={`https://www.google.com/maps/search/?api=1&query=${target.lat.toFixed(6)},${target.lon.toFixed(6)}`}
+              target="_blank" rel="noreferrer"><ExternalLink size={14} />{t('open_in_maps')}</a>
+          </> : <p className="muted">{t('loading')}</p>}
+          <p className="muted small">{t('squad_safety')}</p>
+        </div>
+      </div>}
+      {step === 'check' && <div className="pane squad-check">
+        <h2>{t('squad_step_check')}</h2>
+        <div className="squad-checks">
+          {CHECKS.map((c) => <label key={c} className={`squad-toggle ${checks[c] ? 'on' : ''}`}>
+            <input type="checkbox" checked={!!checks[c]} onChange={(e) => setChecks({ ...checks, [c]: e.target.checked })} />
+            <span>{t(`check_${c}` as Key)}</span></label>)}
+        </div>
+        <fieldset className="squad-illegal"><legend>{t('squad_illegal_q')}</legend>
+          <div className="seg" role="radiogroup">
+            <button type="button" role="radio" aria-checked={illegal === true} className={illegal === true ? 'on' : ''} onClick={() => setIllegal(true)}>{t('yes')}</button>
+            <button type="button" role="radio" aria-checked={illegal === false} className={illegal === false ? 'on' : ''} onClick={() => setIllegal(false)}>{t('no')}</button>
+          </div></fieldset>
+        <label className="decide-note"><span>{t('squad_note')}</span>
+          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('squad_note_hint')} /></label>
+        <div className="squad-photos">
+          <input ref={file} type="file" accept="image/jpeg,image/png" capture="environment" multiple hidden
+            onChange={(e) => addPhotos(e.target.files)} />
+          <button type="button" className="btn" disabled={busy} onClick={() => file.current?.click()}><Camera size={15} />{t('add_photo')}</button>
+          <span className="muted small">{t('photo_hint')}</span>
+          {alert.field_photos.length > 0 && <PhotoStrip alertId={alert.alert_id} photos={alert.field_photos} />}
+        </div>
+      </div>}
+      {step === 'submit' && <div className="pane squad-check">
+        <h2>{t('squad_step_submit')}</h2>
+        <ul className="decide-answers">
+          {CHECKS.map((c) => <li key={c}><span>{t(`check_${c}` as Key)}</span><b>{checks[c] ? t('yes') : t('no')}</b></li>)}
+          <li><span>{t('squad_illegal_q')}</span><b>{illegal === null ? '–' : illegal ? t('yes') : t('no')}</b></li>
+          <li><span>{t('squad_note')}</span><b>{note.trim() || '–'}</b></li>
+          <li><span>{t('photos')}</span><b>{alert.field_photos.length}</b></li>
+        </ul>
+        <p className="muted">{t('squad_submit_hint')}</p>
+        <button type="button" className="btn primary squad-submit" disabled={busy} onClick={submit}><Send size={15} />{t('submit_report')}</button>
+      </div>}
+    </div>
+    <footer className="guided-foot squad-foot">
+      <div className="guided-question"><span className="eyebrow">{t('step')} {idx + 1} / {SQUAD_STEPS.length}</span>
+        <strong>{t(`squad_step_${step}` as Key)}</strong></div>
+      <div className="guided-nav">
+        <button type="button" className="btn" disabled={idx === 0} onClick={() => setStep(SQUAD_STEPS[idx - 1])}><ArrowLeft size={14} />{t('back')}</button>
+        {idx < SQUAD_STEPS.length - 1 && <button type="button" className="btn primary" onClick={() => setStep(SQUAD_STEPS[idx + 1])}>{t('next')}<ArrowRight size={14} /></button>}
+      </div>
+    </footer>
+  </section>;
 }
 
 function DecidePanel({ alert, officer, onDone, onError }: {

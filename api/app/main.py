@@ -775,6 +775,27 @@ def lease_alert_act(alert_id: str, body: AlertAction):
     return _flow(lease_alerts.act, alert_id, body.action, body.actor, body.note, body.data)
 
 
+@app.post("/lease-alerts/{alert_id}/photos", status_code=201,
+          summary="Flying squad: add a field photo (JPEG/PNG, kept privately with its SHA-256 and GPS position)")
+async def lease_alert_photo(alert_id: str, photo: UploadFile = File(...), taken_by: Optional[str] = Form(None),
+                            lat: Optional[float] = Form(None), lon: Optional[float] = Form(None)):
+    data = await photo.read(lease_alerts.PHOTO_MAX_BYTES + 1)
+    try:
+        return await run_in_threadpool(lease_alerts.add_photo, alert_id, data, photo.filename, taken_by, lat, lon)
+    except case_flow.NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except case_flow.WorkflowError as exc:
+        raise HTTPException(409 if "only while" in str(exc) else 422, str(exc)) from exc
+    except ObjectStoreError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get("/lease-alerts/{alert_id}/photos/{photo_id}", summary="One field photo")
+def lease_alert_photo_get(alert_id: str, photo_id: str):
+    data, media = _flow(lease_alerts.photo_bytes, alert_id, photo_id)
+    return Response(content=data, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
+
+
 @app.post("/cases", status_code=201, summary="Open an enforcement case with a hashed evidence manifest")
 def case_create(body: CaseCreate):
     _check_months(body.start, body.end)
