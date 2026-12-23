@@ -763,13 +763,18 @@ def lease_alerts_list(stage: Optional[str] = None, district: Optional[str] = Non
     return _flow(lease_alerts.list_alerts, stage, district, outcome)
 
 
+@app.get("/lease-alerts/summary", summary="Collector's district summary: open alerts, royalty at risk, halts this month")
+def lease_alerts_summary(district: Optional[str] = None):
+    return _flow(lease_alerts.summary, district)
+
+
 @app.get("/lease-alerts/{alert_id}", summary="One lease alert with its saved steps, field report and history")
 def lease_alert_get(alert_id: str):
     return _flow(lease_alerts.get_alert, alert_id)
 
 
 @app.post("/lease-alerts/{alert_id}/actions",
-          summary="Save a step or move the alert on (close, send_to_squad, submit_field, recommend_halt, "
+          summary="Start (opens the case), save a step or move the alert on (close, send_to_squad, submit_field, recommend_halt, "
                   "approve, return, confirm_closed, reopen)")
 def lease_alert_act(alert_id: str, body: AlertAction):
     return _flow(lease_alerts.act, alert_id, body.action, body.actor, body.note, body.data)
@@ -842,6 +847,17 @@ def case_document(case_id: str, doc_id: UUID):
           summary="Officer approves a draft for issue (the system never sends it)")
 def case_document_approve(case_id: str, doc_id: UUID, body: OfficerAction):
     return _flow(case_flow.approve_document, case_id, doc_id, body.officer)
+
+
+class DocumentEdit(BaseModel):
+    officer: str
+    text: str = Field(..., max_length=50_000)
+
+
+@app.post("/cases/{case_id}/documents/{doc_id}/edit",
+          summary="Save edited wording of a draft as a new draft (the old one is kept as superseded)")
+def case_document_edit(case_id: str, doc_id: UUID, body: DocumentEdit):
+    return _flow(case_flow.edit_document, case_id, doc_id, body.officer, body.text)
 
 
 # ---------------------------------------------------------------- change review screens (Developer Block A)

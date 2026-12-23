@@ -455,7 +455,7 @@ One lease alert per lease with change near or inside it, or a met halt rule. It 
 
 | Stage | Inbox (frontend role) | Actions that fit |
 |---|---|---|
-| `officer_review` | Mining officer | `save_step` (`data.step` one of alert, boundary, volume, records, environment, decide), `close` (note), `send_to_squad` (note = what to check), `recommend_halt` (note; simulated leases only) |
+| `officer_review` | Mining officer | `start` (opens the case), `save_step` (`data.step` one of alert, boundary, volume, records, environment, decide), `close` (note), `send_to_squad` (note = what to check), `recommend_halt` (note; simulated leases only) |
 | `field_check` | Flying squad | `submit_field` (`data`: digging_seen, machines_present, vehicles_loading, pillars_found, illegal_activity_seen yes/no, photos; note) |
 | `awaiting_collector` | District Collector | `approve` (runs the halt approval, opens the case and drafts the EN/MR order), `return` (note; rejects the pending recommendation) |
 | `closed` (`outcome` no_issue) | Collector, "Closed by officer" | `confirm_closed`, `reopen` (note) |
@@ -464,10 +464,20 @@ One lease alert per lease with change near or inside it, or a met halt rule. It 
 There is no sign-in and no role check on the server: any caller may send any action that fits the stage
 (409 otherwise). The role dropdown in the top bar picks the inbox.
 
+The case and its hashed evidence manifest open when the officer starts an alert (`start`, or the first
+`save_step`/`recommend_halt`) on a simulated lease; `case_id` is set then and the halt order later goes on that
+same case. Real leases have no records connected, so they get no case. Closing an alert closes its case;
+`reopen` opens it again. When the Collector returns or reopens an alert, `returned_note` holds
+`{"note", "by", "from": "collector_return" | "collector_reopen"}` until the officer moves it on.
+
 - `POST /lease-alerts/scan?district=` raises alerts; idempotent (one open alert per lease).
 - `GET /lease-alerts?stage=&district=&outcome=` lists alerts, highest risk and largest outside change first.
+- `GET /lease-alerts/summary?district=` returns the Collector's summary line: `open_alerts`, `by_stage`,
+  `royalty_at_risk_inr` ± `royalty_at_risk_unc_inr_1sigma` (placeholder rates), `halts_approved_this_month`.
 - `GET /lease-alerts/{id}` returns the alert with `steps`, `field_report`, `case_id` and `history` (from `audit_log`).
 - `POST /lease-alerts/{id}/actions` with `{"action", "actor"?, "note"?, "data"?}`.
 - `POST /lease-alerts/{id}/photos` (multipart `photo` JPEG/PNG up to 15 MB, `taken_by`, `lat`, `lon`): only at
   `field_check`. Kept privately in MinIO at `field/<alert_id>/<photo_id>.<ext>` with its SHA-256; listed in
   `field_photos` and by id in `field_report.photos`. `GET /lease-alerts/{id}/photos/{photo_id}` returns it.
+- `POST /cases/{id}/documents/{doc_id}/edit` with `{"officer", "text"}` saves edited wording of a draft as a new
+  hashed draft; the old draft is kept as `superseded`. Only drafts can be edited.

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Camera, Check, ClipboardCheck, ExternalLink, FileText, Inbox, Info, MapPin, Send, ShieldAlert, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, Check, ClipboardCheck, ExternalLink, FileText, Inbox, Undo2, Info, MapPin, Send, ShieldAlert, XCircle } from 'lucide-react';
 import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
-import { alertApi, caseApi, leaseApi, reportUrl, type CandidateProps, type LeaseAlert, type LeaseAlertSummary, type LeaseDetail, type LeaseRisk, type OfficerStep } from '../api';
+import { alertApi, caseApi, leaseApi, reportUrl, type CandidateProps, type LeaseAlert, type LeaseAlertSummary, type AlertSummaryLine, type LeaseDetail, type LeaseRisk, type OfficerStep } from '../api';
 import { GeoCanvas, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
 import { FieldReportBar, PhotoStrip } from './flowShared';
 import { useI18n } from '../i18n';
@@ -43,11 +43,18 @@ export default function AlertFlow({ role, district, theme, officer }: {
   }
   if (open && role === 'squad') return <SquadVisit alertId={open} onExit={exit} />;
   if (open && role === 'collector') return <Suspense fallback={<div className="pane-empty">…</div>}>
-    <CollectorCase alertId={open} onExit={exit} /></Suspense>;
+    <CollectorCase alertId={open} theme={theme} onExit={exit} /></Suspense>;
   return <RoleInbox role={role} district={district} notice={notice} onOpen={(id) => { setNotice(null); setOpen(id); }} />;
 }
 
 // ------------------------------------------------------------------ inbox
+const inrCr = (v: number) => `₹${(v / 1e7).toLocaleString('en-IN', { maximumFractionDigits: 1 })} cr`;
+/** What the card asks the user to do, per the plan: Review, Visit site, Approve order. */
+function cardAction(role: Role, tab: CollectorTab): Key {
+  if (role === 'officer') return 'card_review';
+  if (role === 'squad') return 'card_visit';
+  return tab === 'closed' ? 'card_check_closure' : tab === 'orders' ? 'card_view_order' : 'card_approve_order';
+}
 function RoleInbox({ role, district, notice, onOpen }: {
   role: Role; district: string; notice: string | null; onOpen: (id: string) => void;
 }) {
@@ -56,6 +63,14 @@ function RoleInbox({ role, district, notice, onOpen }: {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<CollectorTab>('awaiting');
   const [counts, setCounts] = useState<Record<CollectorTab, number> | null>(null);
+  const [summary, setSummary] = useState<AlertSummaryLine | null>(null);
+  useEffect(() => {
+    if (role !== 'collector') return;
+    let live = true;
+    setSummary(null);
+    alertApi.summary(district || undefined).then((r) => { if (live) setSummary(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [role, district, notice]);
   useEffect(() => {
     let live = true;
     setItems(null); setError(null);
@@ -85,6 +100,12 @@ function RoleInbox({ role, district, notice, onOpen }: {
       </div>
     </header>
     {notice && <div className="flow-notice" role="status"><Check size={16} />{notice}</div>}
+    {role === 'collector' && summary && <p className="district-summary" role="status">
+      <span><b>{summary.open_alerts}</b> {t('sum_open_alerts')}</span>
+      <span><b>{inrCr(summary.royalty_at_risk_inr)}</b> ± {inrCr(summary.royalty_at_risk_unc_inr_1sigma)} {t('sum_royalty')}
+        {summary.placeholder_rate ? <small> ({t('placeholder_rate')})</small> : null}</span>
+      <span><b>{summary.halts_approved_this_month}</b> {t('sum_halts_month')}</span>
+    </p>}
     {role === 'collector' && <div className="collector-bar">
       <div className="seg" role="tablist" aria-label={t('inbox_title_collector')}>
         {(['awaiting', 'closed', 'orders'] as CollectorTab[]).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k}
@@ -108,13 +129,15 @@ function RoleInbox({ role, district, notice, onOpen }: {
               {a.has_field_report && <span className="flag-chip info"><ClipboardCheck size={13} />{t('field_report_in')}</span>}
             </span>
             {a.field_request && role === 'squad' && <span className="inbox-card-request">{a.field_request}</span>}
+            {a.returned_note && role === 'officer' && <span className="inbox-card-request returned">
+              <Undo2 size={13} />{t('returned_by_collector')}: {a.returned_note.note}</span>}
             {a.closed_note && <span className="inbox-card-request">{t('officer_closed_because')}: {a.closed_note}
               {a.collector_reviewed ? ` · ${t('closure_confirmed')}` : ''}</span>}
           </span>
           <span className="inbox-card-side">
             <span className="inbox-metric"><b>{ha(a.reason.outside_change_m2)} ha</b><small>{t('outside_lease')}</small></span>
             {a.reason.risk_score != null && <RiskBadge score={a.reason.risk_score} level={a.reason.risk_level ?? 'low'} />}
-            {guided && <span className="btn primary">{t('open_alert')}<ArrowRight size={14} /></span>}
+            {guided && <span className="btn primary">{t(cardAction(role, tab))}<ArrowRight size={14} /></span>}
           </span>
         </button>
       </li>)}
@@ -135,8 +158,13 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    alertApi.get(alertId).then(setAlert).catch((e: Error) => setError(e.message));
-  }, [alertId]);
+    // Opening the alert opens its case and hashed evidence file (simulated leases), so nothing is lost if the
+    // officer stops halfway.
+    alertApi.get(alertId)
+      .then((a) => a.stage === 'officer_review' && a.simulated && !a.case_id
+        ? alertApi.act(alertId, { action: 'start', actor: officer }).catch(() => a) : a)
+      .then(setAlert).catch((e: Error) => setError(e.message));
+  }, [alertId, officer]);
   // Real leases have no dispatch or EC records connected: those steps are skipped, with the reason shown.
   const skipped = useMemo(() => new Set<OfficerStep>(alert && !alert.simulated ? ['records', 'environment'] : []), [alert]);
   const steps = STEPS.filter((s) => !skipped.has(s));
@@ -170,7 +198,8 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
       <button type="button" className="btn ghost" onClick={() => onExit(null)}><ArrowLeft size={14} />{t('back_to_inbox')}</button>
       <div className="guided-title">
         <strong>{lease}</strong><LeaseTag simulated={alert.simulated} quality={alert.boundary_quality} />
-        <span className="muted">{alert.lessee ?? '–'} · {alert.mineral ?? '–'} · {alert.alert_id}</span>
+        <span className="muted">{alert.lessee ?? '–'} · {alert.mineral ?? '–'} · {alert.alert_id}
+          {alert.case_id ? ` · ${alert.case_id}` : ''}</span>
       </div>
       <ol className="guided-steps" aria-label={t('guided_steps')}>
         {steps.map((s, i) => <li key={s} className={s === step ? 'on' : alert.steps?.[s] ? 'done' : ''}>
@@ -181,6 +210,9 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
         </li>)}
       </ol>
     </header>
+    {alert.returned_note && <div className="returned-bar" role="note"><Undo2 size={16} />
+      <strong>{t(alert.returned_note.from === 'collector_reopen' ? 'reopened_by_collector' : 'returned_by_collector')}:</strong>
+      <span>“{alert.returned_note.note}” · {alert.returned_note.by}</span></div>}
     {alert.field_report && <FieldReportBar alert={alert} />}
     {skipped.size > 0 && step === 'volume' && <div className="sample-notice" role="note"><Info size={17} /><span>{t('steps_skipped_real')}</span></div>}
     <div className={`guided-body ${step === 'volume' ? 'terrain-content' : ''}`}>

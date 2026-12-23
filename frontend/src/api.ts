@@ -238,6 +238,8 @@ export const caseApi = {
   draft: (id: string, body: { officer: string; kind: 'show_cause_notice' | 'halt_order' }) =>
     send<CaseDoc[]>('POST', `/cases/${encodeURIComponent(id)}/documents`, body),
   docText: (url: string) => getText(url),
+  editDoc: (id: string, docId: string, officer: string, text: string) =>
+    send<CaseDetail>('POST', `/cases/${encodeURIComponent(id)}/documents/${docId}/edit`, { officer, text }),
   approveDoc: (id: string, docId: string, officer: string) =>
     send<unknown>('POST', `/cases/${encodeURIComponent(id)}/documents/${docId}/approve`, { officer }),
   evidenceUrl: (id: string, factId: string) => `${BASE}/cases/${encodeURIComponent(id)}/facts/${factId}/evidence`,
@@ -281,6 +283,12 @@ export interface LeaseAlertSummary {
   field_request: string | null; outcome: 'no_issue' | 'order_issued' | null; closed_note: string | null;
   collector_reviewed: boolean; case_id: string | null; created_at: string; updated_at: string; has_field_report: boolean;
   lessee: string | null; mineral: string | null; simulated: boolean; boundary_quality: string | null;
+  returned_note: ReturnedNote | null;
+}
+export interface ReturnedNote { note: string; by: string; from: 'collector_return' | 'collector_reopen' }
+export interface AlertSummaryLine {
+  district: string | null; open_alerts: number; by_stage: Record<string, number>; royalty_at_risk_inr: number;
+  royalty_at_risk_unc_inr_1sigma: number; placeholder_rate: boolean; halts_approved_this_month: number;
 }
 export interface FieldReport {
   digging_seen: boolean; machines_present: boolean; vehicles_loading: boolean; pillars_found: boolean;
@@ -303,6 +311,7 @@ export const alertApi = {
   list: (stage?: AlertStage, district?: string, outcome?: 'no_issue' | 'order_issued') =>
     get<LeaseAlertSummary[]>('/lease-alerts', { stage, district, outcome }),
   get: (id: string) => get<LeaseAlert>(`/lease-alerts/${encodeURIComponent(id)}`),
+  summary: (district?: string) => get<AlertSummaryLine>('/lease-alerts/summary', { district }),
   act: (id: string, body: AlertActionBody) => send<LeaseAlert>('POST', `/lease-alerts/${encodeURIComponent(id)}/actions`, body),
   photoUrl: (id: string, photoId: string) => `${BASE}/lease-alerts/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}`,
   addPhoto: async (id: string, file: File, takenBy: string, pos: { lat: number; lon: number } | null) => {

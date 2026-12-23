@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, FileSignature, Info, RotateCcw, Undo2 } from 'lucide-react';
-import { alertApi, caseApi, leaseApi, type CandidateProps, type CaseDetail, type LeaseAlert, type LeaseDetail,
-  type LeaseRisk, type Reconciliation } from '../api';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, FileSignature, Info, Pencil, RotateCcw, Save, Undo2, X } from 'lucide-react';
+import { alertApi, caseApi, leaseApi, type CaseDetail, type CaseDoc, type LeaseAlert, type LeaseRisk,
+  type Reconciliation, type SavedVolumeRun } from '../api';
 import { useI18n } from '../i18n';
-import { GeoCanvas, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
 import { FieldReportBar } from './flowShared';
 import { LeaseTag, RiskBadge, ha } from './leaseShared';
+
+const ChangeReview = lazy(() => import('./ChangeReview'));
+const noop = () => {};
 
 type Key = Parameters<ReturnType<typeof useI18n>['t']>[0];
 type Step = 'evidence' | 'decide' | 'order';
@@ -20,7 +21,9 @@ function officerNote(alert: LeaseAlert): string | null {
 }
 
 /** District Collector: evidence, decision, then the drafted order to sign. Also reviews alerts the officer closed. */
-export default function CollectorCase({ alertId, onExit }: { alertId: string; onExit: (msg: string | null) => void }) {
+export default function CollectorCase({ alertId, theme, onExit }: {
+  alertId: string; theme: 'light' | 'dark'; onExit: (msg: string | null) => void;
+}) {
   const { t } = useI18n();
   const [alert, setAlert] = useState<LeaseAlert | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +43,8 @@ export default function CollectorCase({ alertId, onExit }: { alertId: string; on
       <button type="button" className="btn ghost" onClick={() => onExit(null)}><ArrowLeft size={14} />{t('back_to_inbox')}</button>
       <div className="guided-title">
         <strong>{alert.lease_id}</strong><LeaseTag simulated={alert.simulated} quality={alert.boundary_quality} />
-        <span className="muted">{alert.lessee ?? '–'} · {alert.mineral ?? '–'} · {alert.alert_id}</span>
+        <span className="muted">{alert.lessee ?? '–'} · {alert.mineral ?? '–'} · {alert.alert_id}
+          {alert.case_id ? ` · ${alert.case_id}` : ''}</span>
       </div>
       <ol className="guided-steps" aria-label={t('guided_steps')}>
         {steps.map((s, i) => <li key={s} className={s === step ? 'on' : i < idx ? 'done' : ''}>
@@ -52,7 +56,7 @@ export default function CollectorCase({ alertId, onExit }: { alertId: string; on
     </header>
     {error && <div className="error" role="alert"><Info size={16} />{error}</div>}
     <div className="squad-body">
-      {step === 'evidence' && <Evidence alert={alert} />}
+      {step === 'evidence' && <Evidence alert={alert} theme={theme} />}
       {step === 'decide' && <Decide alert={alert} onError={setError} onExit={onExit}
         onApproved={async () => { await reload(); setStep('order'); }} />}
       {step === 'order' && <OrderStep alert={alert} onError={setError} />}
@@ -69,34 +73,25 @@ export default function CollectorCase({ alertId, onExit }: { alertId: string; on
   </section>;
 }
 
-function Evidence({ alert }: { alert: LeaseAlert }) {
+function Evidence({ alert, theme }: { alert: LeaseAlert; theme: 'light' | 'dark' }) {
   const { t } = useI18n();
-  const [geo, setGeo] = useState<{ detail: LeaseDetail; cands: FeatureCollection<Polygon | MultiPolygon, CandidateProps> | null } | null>(null);
   const [risk, setRisk] = useState<LeaseRisk | null>(null);
   const [recon, setRecon] = useState<Reconciliation | null>(null);
+  const [vol, setVol] = useState<SavedVolumeRun | null | undefined>(undefined);
   useEffect(() => {
-    Promise.all([leaseApi.lease(alert.lease_id), leaseApi.candidates(alert.lease_id).catch(() => null)])
-      .then(([detail, cands]) => setGeo({ detail, cands })).catch(() => setGeo(null));
+    leaseApi.volumeRuns(alert.lease_id).then((r) => setVol(r.runs[0] ?? null)).catch(() => setVol(null));
     if (alert.simulated) {
       caseApi.leaseRisk(alert.lease_id).then(setRisk).catch(() => setRisk(null));
       leaseApi.reconciliation(alert.lease_id).then(setRecon).catch(() => setRecon(null));
     }
   }, [alert.lease_id, alert.simulated]);
-  const bounds = useMemo(() => geo ? boundsOf([geo.detail.audit_buffer.geometry, geo.detail.lease.geometry], 0.12) : null, [geo]);
   const note = officerNote(alert);
   const r = recon?.royalty;
   return <div className="evidence-page">
-    <div className="pane squad-map">
-      {bounds && geo ? <GeoCanvas bounds={bounds} label={`${t('lease_map')} ${alert.lease_id}`}>
-        <rect className="geo-bg" x={0} y={0} width={1000} height={5000} />
-        <GeoPath geometry={geo.detail.audit_buffer.geometry} className="geo-ring" title={t('audit_ring')} />
-        <GeoPath geometry={geo.detail.lease.geometry} className="geo-lease" title={alert.lease_id} />
-        {geo.cands?.features.map((f) => <GeoPath key={f.properties.candidate_id} geometry={f.geometry}
-          className={`geo-cand ${f.properties.location}`} title={`${f.properties.candidate_id} · ${ha(f.properties.area_m2)} ha`} />)}
-        <ScaleBar bounds={bounds} />
-      </GeoCanvas> : <div className="pane-empty">{t('loading')}</div>}
-      <div className="geo-legend"><span><i className="lg-lease" />{t('lease_boundary')}</span>
-        <span><i className="lg-ring" />{t('audit_ring')}</span><span><i className="lg-out" />{t('change_outside')}</span></div>
+    <div className="guided-body evidence-imagery">
+      <Suspense fallback={<div className="pane-empty">{t('loading_workspace')}</div>}>
+        <ChangeReview district={alert.district ?? ''} officer="District Collector" leaseId={alert.lease_id} onLease={noop} theme={theme} />
+      </Suspense>
     </div>
     <div className="pane evidence-facts">
       {note && <div className="officer-says"><span className="eyebrow">{t('officer_note')}</span><p>“{note}”</p></div>}
@@ -104,6 +99,11 @@ function Evidence({ alert }: { alert: LeaseAlert }) {
         <div className="metric"><span>{t('outside_lease')}</span><b>{ha(alert.reason.outside_change_m2)} ha</b></div>
         <div className="metric"><span>{t('inside_lease')}</span><b>{ha(alert.reason.inside_change_m2)} ha</b></div>
         {risk && <div className="metric"><span>{t('risk_score')}</span><b><RiskBadge score={risk.score} level={risk.level} /></b></div>}
+        <div className="metric"><span>{t('volume_dug')}</span>
+          {vol ? <><b>{Math.round(vol.summary.lease_cut_m3 + vol.summary.ring_cut_m3).toLocaleString('en-IN')} m³</b>
+            <small>± {Math.round(Math.hypot(vol.summary.lease_cut_unc_m3, vol.summary.ring_cut_unc_m3)).toLocaleString('en-IN')} m³ ·
+              {' '}{vol.summary.before_label} → {vol.summary.after_label}</small></>
+            : <b className="muted">{vol === undefined ? '…' : t('volume_not_measured')}</b>}</div>
         {r && <div className="metric"><span>{t('royalty_at_risk')}</span><b>{inr(r.royalty_at_risk_inr)}</b>
           <small>± {inr(r.royalty_at_risk_unc_inr_1sigma)}{r.placeholder_rate ? ` · ${t('placeholder_rate')}` : ''}</small></div>}
       </div>
@@ -165,7 +165,8 @@ function OrderStep({ alert, onError }: { alert: LeaseAlert; onError: (e: string 
   const [busy, setBusy] = useState(false);
   const load = () => alert.case_id && caseApi.case(alert.case_id).then(setKase).catch((e: Error) => onError(e.message));
   useEffect(() => { load(); }, [alert.case_id]);
-  const docs = (kase?.documents ?? []).filter((d) => d.kind === 'halt_order' && d.status !== 'superseded');
+  const docs = (kase?.documents ?? []).filter((d) => d.kind === 'halt_order' && d.status !== 'superseded')
+    .sort((a, b) => (a.lang === 'en' ? 0 : 1) - (b.lang === 'en' ? 0 : 1));
   useEffect(() => {
     docs.forEach((d) => { if (!texts[d.doc_id]) caseApi.docText(d.url).then((x) => setTexts((m) => ({ ...m, [d.doc_id]: x }))).catch(() => {}); });
   }, [kase]);
@@ -184,14 +185,37 @@ function OrderStep({ alert, onError }: { alert: LeaseAlert; onError: (e: string 
       {drafts.length > 0 && <button type="button" className="btn primary" disabled={busy} onClick={sign}><FileSignature size={15} />{t('sign_order')}</button>}
     </div>
     <div className="order-docs">
-      {docs.map((d) => <article key={d.doc_id} className="pane order-doc" lang={d.lang}>
-        <header><b>{d.lang === 'en' ? 'English' : 'मराठी'}</b>
-          <span className={`state-pill ${d.status}`}>{d.status === 'approved' ? <CheckCircle2 size={12} /> : null}
-            {t(d.status === 'approved' ? 'order_doc_signed' : 'order_doc_draft')}</span>
-          <small className="muted">SHA-256 {d.sha256.slice(0, 12)}…</small></header>
-        <pre>{texts[d.doc_id] ?? t('loading')}</pre>
-      </article>)}
+      {docs.map((d) => <DocCard key={d.doc_id} doc={d} text={texts[d.doc_id]} busy={busy}
+        onSave={async (text) => {
+          onError(null); setBusy(true);
+          try { setKase(await caseApi.editDoc(kase.case_id, d.doc_id, COLLECTOR, text)); }
+          catch (e) { onError((e as Error).message); }
+          setBusy(false);
+        }} />)}
     </div>
     <p className="muted small">{t('order_not_sent')}</p>
   </div>;
+}
+
+function DocCard({ doc, text, busy, onSave }: { doc: CaseDoc; text?: string; busy: boolean; onSave: (t: string) => Promise<void> }) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState<string | null>(null);
+  const editable = doc.status === 'draft';
+  return <article className="pane order-doc" lang={doc.lang}>
+    <header><b>{doc.lang === 'en' ? 'English' : 'मराठी'}</b>
+      <span className={`state-pill ${doc.status}`}>{doc.status === 'approved' ? <CheckCircle2 size={12} /> : null}
+        {t(doc.status === 'approved' ? 'order_doc_signed' : 'order_doc_draft')}</span>
+      <small className="muted">SHA-256 {doc.sha256.slice(0, 12)}…</small>
+      {editable && draft === null && <button type="button" className="btn ghost small" disabled={busy || text === undefined}
+        onClick={() => setDraft(text ?? '')}><Pencil size={13} />{t('edit_wording')}</button>}
+      {draft !== null && <span className="order-doc-actions">
+        <button type="button" className="btn primary small" disabled={busy || !draft.trim()}
+          onClick={async () => { await onSave(draft); setDraft(null); }}><Save size={13} />{t('save_wording')}</button>
+        <button type="button" className="btn ghost small" disabled={busy} onClick={() => setDraft(null)}><X size={13} />{t('cancel')}</button>
+      </span>}
+    </header>
+    {draft !== null
+      ? <textarea className="order-edit" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={t('edit_wording')} />
+      : <pre>{text ?? t('loading')}</pre>}
+  </article>;
 }

@@ -748,5 +748,18 @@
   "ctitle_closed": "Alerts the officer closed",
   "chint_closed": "Check the officer's reason. Agree, or send the alert back.",
   "ctitle_orders": "Orders issued",
-  "chint_orders": "Halt orders you approved, with their signed drafts."
+  "chint_orders": "Halt orders you approved, with their signed drafts.",
+  "sum_open_alerts": "open alerts",
+  "sum_royalty": "royalty at risk",
+  "sum_halts_month": "halts approved this month",
+  "card_review": "Review",
+  "card_visit": "Visit site",
+  "card_approve_order": "Approve order",
+  "card_check_closure": "Check closure",
+  "card_view_order": "View order",
+  "returned_by_collector": "Returned by the Collector",
+  "reopened_by_collector": "Sent back by the Collector",
+  "volume_dug": "Volume dug",
+  "edit_wording": "Edit wording",
+  "save_wording": "Save as new draft"
 }

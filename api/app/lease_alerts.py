@@ -19,7 +19,8 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from .audit import lease_audit
-from .cases import NotFound, WorkflowError, _audit, decide_halt, lease_risk
+from .cases import NotFound, WorkflowError, _audit, create_case, decide_halt, lease_risk
+from .reconcile import verify_lease
 from .db import cursor, one, rows
 from .storage import get_object, put_derived_object
 
@@ -75,7 +76,7 @@ def scan(district: str | None = None) -> dict[str, Any]:
 
 SUMMARY_SQL = """
 SELECT a.alert_id, a.lease_id, a.district, a.stage, a.reason, a.field_request, a.outcome, a.closed_note,
-       a.collector_reviewed, a.case_id, a.created_at, a.updated_at,
+       a.collector_reviewed, a.case_id, a.returned_note, a.created_at, a.updated_at,
        (a.field_report IS NOT NULL) AS has_field_report,
        l.lessee, l.mineral, l.simulated, l.boundary_quality
 FROM lease_alerts a JOIN leases l USING (lease_id)
@@ -111,6 +112,33 @@ def get_alert(alert_id: str) -> dict[str, Any]:
     return a
 
 
+def _ensure_case(a: dict, actor: str) -> str | None:
+    """Open the case and its hashed evidence file when the officer starts on an alert, so nothing is lost if they
+    stop halfway. Real leases have no records connected, so they get no case (the alert history still logs all)."""
+    if a.get("case_id") or not a["simulated"]:
+        return a.get("case_id")
+    try:
+        case = create_case(a["lease_id"], actor,
+                           origin={"type": "lease_alert", "alert_id": a["alert_id"],
+                                   "reason": a["reason"].get("flags")})
+    except (WorkflowError, NotFound, ValueError, LookupError):  # records missing: the step still saves; approval opens a case
+        return None
+    a["case_id"] = case["case_id"]
+    with cursor() as cur:
+        _move(cur, a["alert_id"], actor, "case_opened", None, {"case_id": case["case_id"]}, case_id=case["case_id"])
+    return case["case_id"]
+
+
+def _case_status(case_id: str | None, status: str, actor: str, action: str, note: str | None) -> None:
+    if not case_id:
+        return
+    with cursor() as cur:
+        cur.execute("UPDATE enforcement_cases SET status=%s WHERE case_id=%s AND status <> %s",
+                    (status, case_id, status))
+        if cur.rowcount:
+            _audit(cur, actor, "case", case_id, action, {"note": note})
+
+
 def _move(cur, alert_id: str, actor: str, action: str, to: str | None, detail: dict, **cols) -> None:
     sets = ["updated_at=now()"] + ([("stage=%(to)s")] if to else []) + [f"{k}=%({k})s" for k in cols]
     params = {"id": alert_id, "to": to, **{k: (Jsonb(v) if isinstance(v, (dict, list)) else v) for k, v in cols.items()}}
@@ -140,11 +168,15 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
             raise WorkflowError(f"A note is required to {what}.")
         return note
 
-    if action == "save_step":                      # officer records a step's answer; no hand-off
+    if action == "start":                          # officer opens the alert: open its case and evidence file
+        need("officer_review")
+        _ensure_case(a, actor)
+    elif action == "save_step":                    # officer records a step's answer; no hand-off
         need("officer_review")
         step = data.get("step")
         if step not in OFFICER_STEPS:
             raise WorkflowError(f"step must be one of {', '.join(OFFICER_STEPS)}.")
+        _ensure_case(a, actor)
         steps = dict(a["steps"] or {})
         steps[step] = {"answer": data.get("answer"), "note": note, "by": actor}
         with cursor() as cur:
@@ -154,12 +186,14 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
         n = need_note("close an alert as no issue")
         with cursor() as cur:
             _move(cur, alert_id, actor, "closed_no_issue", "closed", {"note": n},
-                  outcome="no_issue", closed_note=n, collector_reviewed=False)
+                  outcome="no_issue", closed_note=n, collector_reviewed=False, returned_note=None)
+        _case_status(a.get("case_id"), "closed", actor, "closed_no_issue", n)
     elif action == "send_to_squad":                # officer: ask the field team to check
         need("officer_review")
         n = need_note("tell the flying squad what to check")
         with cursor() as cur:
-            _move(cur, alert_id, actor, "sent_to_squad", "field_check", {"note": n}, field_request=n)
+            _move(cur, alert_id, actor, "sent_to_squad", "field_check", {"note": n}, field_request=n,
+                  returned_note=None)
     elif action == "submit_field":                 # squad: report back to the officer
         need("field_check")
         report = {k: bool(data.get(k)) for k in SQUAD_CHECKS}
@@ -177,6 +211,7 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
             raise WorkflowError("Dispatch and production records are not connected for real leases, so a halt "
                                 "cannot be recommended here. Close the alert or send it to the flying squad.")
         risk = lease_risk(a["lease_id"])
+        _ensure_case(a, actor)
         with cursor() as cur:
             cur.execute("SELECT rec_id FROM halt_recommendations WHERE lease_id=%s AND status='pending'",
                         (a["lease_id"],))
@@ -191,10 +226,11 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
                 _audit(cur, actor, "halt_recommendation", rec_id, "raised",
                        {"lease_id": a["lease_id"], "basis": risk["halt_basis"], "alert_id": alert_id})
             _move(cur, alert_id, actor, "halt_recommended", "awaiting_collector",
-                  {"note": n, "rec_id": str(rec_id)}, rec_id=str(rec_id))
+                  {"note": n, "rec_id": str(rec_id)}, rec_id=str(rec_id), returned_note=None)
     elif action == "approve":                      # Collector: issue the order
         need("awaiting_collector")
-        res = decide_halt(a["rec_id"], "approve", actor, note or "Approved by the District Collector")
+        res = decide_halt(a["rec_id"], "approve", actor, note or "Approved by the District Collector",
+                          case_id=a.get("case_id"))
         with cursor() as cur:
             _move(cur, alert_id, actor, "order_approved", "order_issued", {"case_id": res.get("case_id")},
                   case_id=res.get("case_id"), outcome="order_issued")
@@ -203,7 +239,8 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
         n = need_note("return a case to the officer")
         decide_halt(a["rec_id"], "reject", actor, f"Returned to the mining officer: {n}")
         with cursor() as cur:
-            _move(cur, alert_id, actor, "returned_to_officer", "officer_review", {"note": n}, rec_id=None)
+            _move(cur, alert_id, actor, "returned_to_officer", "officer_review", {"note": n}, rec_id=None,
+                  returned_note={"note": n, "by": actor, "from": "collector_return"})
     elif action in ("confirm_closed", "reopen"):   # Collector oversight of closed alerts
         if stage != "closed":
             raise WorkflowError("Only closed alerts can be confirmed or sent back.")
@@ -217,10 +254,35 @@ def act(alert_id: str, action: str, actor: str | None = None, note: str | None =
                 if cur.fetchone():
                     raise WorkflowError("This lease already has an open alert.")
                 _move(cur, alert_id, actor, "reopened_by_collector", "officer_review", {"note": n},
-                      outcome=None, collector_reviewed=True)
+                      outcome=None, collector_reviewed=True,
+                      returned_note={"note": n, "by": actor, "from": "collector_reopen"})
+            _case_status(a.get("case_id"), "open", actor, "reopened_by_collector", n)
     else:
         raise WorkflowError(f"Unknown action '{action}'.")
     return get_alert(alert_id)
+
+
+def summary(district: str | None = None, start: str = "2024-01", end: str = "2025-12") -> dict[str, Any]:
+    """The Collector's one-line district summary: open alerts, royalty at risk, halts approved this month."""
+    by_stage = {r["stage"]: r["n"] for r in rows(
+        """SELECT a.stage, count(*)::int AS n FROM lease_alerts a JOIN leases l USING (lease_id)
+           WHERE (%(d)s::text IS NULL OR l.district=%(d)s::text) GROUP BY a.stage""", {"d": district})}
+    royalty, unc = 0.0, 0.0
+    for r in rows("""SELECT lease_id FROM leases WHERE simulated AND (%(d)s::text IS NULL OR district=%(d)s::text)""",
+                  {"d": district}):
+        try:
+            rec = verify_lease(r["lease_id"], start, end)["royalty"]
+        except Exception:  # a lease without records adds nothing
+            continue
+        royalty += rec["royalty_at_risk_inr"]
+        unc += rec["royalty_at_risk_unc_inr_1sigma"] ** 2
+    halts = one("""SELECT count(*)::int AS n FROM halt_recommendations h JOIN leases l USING (lease_id)
+                   WHERE h.status='approved' AND date_trunc('month', h.decided_at) = date_trunc('month', now())
+                     AND (%(d)s::text IS NULL OR l.district=%(d)s::text)""", {"d": district})
+    return {"district": district, "open_alerts": sum(by_stage.get(s, 0) for s in OPEN), "by_stage": by_stage,
+            "royalty_at_risk_inr": round(royalty), "royalty_at_risk_unc_inr_1sigma": round(unc ** 0.5),
+            "placeholder_rate": True, "halts_approved_this_month": halts["n"] if halts else 0,
+            "period": {"start": start, "end": end}, "simulated": True}
 
 
 # ---------------------------------------------------------------- flying squad photos

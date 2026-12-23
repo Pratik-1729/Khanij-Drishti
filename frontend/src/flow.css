@@ -141,3 +141,19 @@
 @media (max-width: 900px) {
   .evidence-page, .order-docs { grid-template-columns:1fr; }
 }
+
+/* ---- plan-doc gaps: returned note, district summary, evidence imagery, order editing */
+.returned-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:8px 12px; margin-bottom:8px;
+  border:1px solid var(--primary); border-radius:10px; background:color-mix(in srgb,var(--primary) 12%,var(--card)); font-size:13px; }
+.inbox-card-request.returned { display:flex; align-items:center; gap:6px; }
+.district-summary { display:flex; flex-wrap:wrap; gap:6px 18px; margin:0 0 10px; padding:9px 12px; border:1px solid var(--border);
+  border-radius:10px; background:var(--card); font-size:13px; }
+.district-summary b { font-size:15px; font-variant-numeric:tabular-nums; }
+.evidence-imagery { display:flex; min-height:0; min-width:0; }
+.evidence-imagery > * { flex:1; min-width:0; }
+.order-doc header .btn.small, .order-doc-actions .btn { padding:4px 9px; font-size:12px; }
+.order-doc header > .btn, .order-doc-actions { margin-left:auto; display:inline-flex; gap:6px; }
+.order-edit { flex:1; min-height:320px; margin:0; padding:12px; border:0; border-top:1px solid var(--border); resize:vertical;
+  font:13px/1.55 inherit; color:inherit; background:var(--surface); }
+.evidence-imagery .two-pane > .detail-pane { display:none; }
+.evidence-imagery .two-pane { grid-template-columns:1fr; height:100%; }
