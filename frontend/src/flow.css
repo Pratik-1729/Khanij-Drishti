@@ -157,3 +157,58 @@
   font:13px/1.55 inherit; color:inherit; background:var(--surface); }
 .evidence-imagery .two-pane > .detail-pane { display:none; }
 .evidence-imagery .two-pane { grid-template-columns:1fr; height:100%; }
+
+/* ---- Flying squad: live camera (full screen, works one-handed on a phone) */
+.squad-camera { position:fixed; inset:0; z-index:1000; display:flex; flex-direction:column; color:#fff; background:#000; }
+.cam-top { display:flex; align-items:center; gap:10px; padding:calc(env(safe-area-inset-top) + 8px) 12px 8px; }
+.cam-gps { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:99px; font-size:13px; font-weight:600;
+  background:rgba(255,255,255,.14); }
+.cam-gps.good { background:rgba(22,163,74,.85); }
+.cam-gps.weak { color:#111; background:rgba(250,204,21,.9); }
+.cam-count { margin-left:auto; font-size:13px; opacity:.85; }
+.cam-stage { position:relative; display:flex; flex:1; min-height:0; align-items:center; justify-content:center; overflow:hidden; }
+.cam-stage video, .cam-stage img { width:100%; height:100%; object-fit:contain; }
+.cam-error { max-width:420px; padding:16px; text-align:center; line-height:1.5; }
+.cam-bar { display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:14px 22px calc(env(safe-area-inset-bottom) + 18px); }
+.cam-icon { display:inline-flex; align-items:center; justify-content:center; min-width:48px; min-height:48px; padding:0 10px;
+  border:0; border-radius:99px; color:#fff; background:rgba(255,255,255,.14); font-size:15px; font-weight:600; cursor:pointer; }
+.cam-shutter { display:inline-flex; align-items:center; justify-content:center; width:76px; height:76px; border:5px solid #fff;
+  border-radius:50%; color:#111; background:var(--primary); cursor:pointer; }
+.cam-shutter:active { transform:scale(.94); }
+.cam-shutter:disabled { opacity:.4; }
+.cam-btn { display:inline-flex; flex:1; align-items:center; justify-content:center; gap:8px; min-height:54px; border:0;
+  border-radius:12px; color:#fff; background:rgba(255,255,255,.16); font-size:16px; font-weight:700; cursor:pointer; }
+.cam-btn.primary { color:#111; background:var(--primary); }
+.cam-hint { position:absolute; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 120px); margin:0; padding:8px 12px;
+  border-radius:10px; color:#111; background:rgba(250,204,21,.92); font-size:13px; text-align:center; }
+.cam-hint-error { color:#fff; background:rgba(220,38,38,.92); }
+.spin { animation:kd-spin 1s linear infinite; }
+@keyframes kd-spin { to { transform:rotate(360deg); } }
+.squad-camera-btn { min-height:52px !important; padding:0 22px !important; font-size:16px !important; }
+
+/* ---- Flying squad on a phone: one column, big targets, the step buttons always in reach */
+@media (max-width:760px) {
+  .squad-visit { padding:8px !important; gap:8px; }
+  .squad-visit .guided-head { flex-wrap:wrap; gap:6px; }
+  .squad-visit .guided-head > .btn.ghost { padding:6px 8px; }
+  .squad-visit .guided-title { flex:1 1 60%; min-width:0; }
+  .squad-visit .guided-title .muted { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .squad-visit .guided-steps { flex:1 1 100%; justify-content:space-between; }
+  .squad-visit .guided-steps li:not(.on) button { font-size:0; }
+  .squad-visit .guided-steps li:not(.on) .guided-step-n { font-size:12px; }
+  .squad-visit .field-request { font-size:14px; }
+  .squad-goto .btn, .squad-submit, .squad-camera-btn { align-self:stretch; justify-content:center; }
+  .squad-check { padding:12px; }
+  .squad-toggle { min-height:56px; font-size:15px; }
+  .squad-illegal .seg { display:grid; grid-template-columns:1fr 1fr; }
+  .squad-illegal .seg button { min-height:52px; font-size:16px; }
+  .squad-check textarea { font-size:16px; }   /* 16 px stops phones zooming into the field */
+  .squad-photos { flex-direction:column; align-items:stretch; }
+  .squad-visit .squad-foot { position:sticky; bottom:0; z-index:5; padding:8px 10px calc(env(safe-area-inset-bottom) + 8px); }
+  .squad-visit .squad-foot .guided-question { display:none; }
+  .squad-visit .squad-foot .guided-nav { display:grid; flex:1; grid-template-columns:1fr 1fr; gap:8px; }
+  .squad-visit .squad-foot .guided-nav .btn { justify-content:center; min-height:50px; font-size:16px; }
+  .photo-strip img { width:72px; height:72px; }
+}
+.cam-stage .cam-shot { position:absolute; inset:0; background:#000; }

@@ -761,5 +761,20 @@
   "reopened_by_collector": "Sent back by the Collector",
   "volume_dug": "Volume dug",
   "edit_wording": "Edit wording",
-  "save_wording": "Save as new draft"
+  "save_wording": "Save as new draft",
+  "take_photo": "Take photo",
+  "photo_hint_live": "Opens the camera here. Each photo is stamped with the lease, time and GPS, and uploaded when you keep it.",
+  "photo_hint_fallback": "Opens the phone camera. For the live camera with GPS stamping, open the app over https.",
+  "cam_title": "Field camera",
+  "cam_done": "Done",
+  "cam_capture": "Take photo",
+  "cam_switch": "Switch camera",
+  "cam_retake": "Retake",
+  "cam_use": "Use photo",
+  "cam_preview": "Photo just taken",
+  "cam_gps_wait": "Waiting for GPS…",
+  "cam_gps_weak": "GPS is weak. Step into open sky for a better fix if you can.",
+  "cam_no_gps": "No GPS fix",
+  "cam_denied": "Camera permission was refused. Allow the camera for this site in the browser settings.",
+  "cam_failed": "The camera could not start"
 }

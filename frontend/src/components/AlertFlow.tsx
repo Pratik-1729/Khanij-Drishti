@@ -4,6 +4,7 @@ import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 import { alertApi, caseApi, leaseApi, reportUrl, type CandidateProps, type LeaseAlert, type LeaseAlertSummary, type AlertSummaryLine, type LeaseDetail, type LeaseRisk, type OfficerStep } from '../api';
 import { GeoCanvas, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
 import { FieldReportBar, PhotoStrip } from './flowShared';
+import { SquadCamera, liveCameraAvailable, type Fix } from './SquadCamera';
 import { useI18n } from '../i18n';
 import type { Role } from './TopBar';
 import { FlagChip, LeaseTag, RiskBadge, ha } from './leaseShared';
@@ -269,6 +270,7 @@ function SquadVisit({ alertId, onExit }: { alertId: string; onExit: (msg: string
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const [camera, setCamera] = useState(false);
 
   useEffect(() => { alertApi.get(alertId).then(setAlert).catch((e: Error) => setError(e.message)); }, [alertId]);
   useEffect(() => {
@@ -302,6 +304,17 @@ function SquadVisit({ alertId, onExit }: { alertId: string; onExit: (msg: string
     setBusy(false);
     if (file.current) file.current.value = '';
   };
+  // Live camera: each photo is uploaded as soon as it is kept, with the GPS fix from the moment of capture.
+  const addLivePhoto = async (f: File, fix: Fix | null) => {
+    setBusy(true); setError(null);
+    try {
+      await alertApi.addPhoto(alertId, f, SQUAD, fix ? { lat: fix.lat, lon: fix.lon } : null);
+      setAlert(await alertApi.get(alertId));
+      setBusy(false);
+      return true;
+    } catch (e) { setError((e as Error).message); setBusy(false); return false; }
+  };
+  const live = liveCameraAvailable();
   const submit = async () => {
     setError(null);
     if (illegal === null) { setError(t('squad_need_answer')); setStep('check'); return; }
@@ -313,6 +326,8 @@ function SquadVisit({ alertId, onExit }: { alertId: string; onExit: (msg: string
     } catch (e) { setError((e as Error).message); setBusy(false); }
   };
 
+  if (camera) return <SquadCamera leaseId={alert.lease_id} busy={busy} onPhoto={addLivePhoto} uploadError={error}
+    onClose={() => setCamera(false)} />;
   return <section className="screen-page guided-case squad-visit">
     <header className="guided-head">
       <button type="button" className="btn ghost" onClick={() => onExit(null)}><ArrowLeft size={14} />{t('back_to_inbox')}</button>
@@ -371,8 +386,9 @@ function SquadVisit({ alertId, onExit }: { alertId: string; onExit: (msg: string
         <div className="squad-photos">
           <input ref={file} type="file" accept="image/jpeg,image/png" capture="environment" multiple hidden
             onChange={(e) => addPhotos(e.target.files)} />
-          <button type="button" className="btn" disabled={busy} onClick={() => file.current?.click()}><Camera size={15} />{t('add_photo')}</button>
-          <span className="muted small">{t('photo_hint')}</span>
+          <button type="button" className="btn primary squad-camera-btn" disabled={busy}
+            onClick={() => live ? setCamera(true) : file.current?.click()}><Camera size={18} />{t('take_photo')}</button>
+          <span className="muted small">{live ? t('photo_hint_live') : t('photo_hint_fallback')}</span>
           {alert.field_photos.length > 0 && <PhotoStrip alertId={alert.alert_id} photos={alert.field_photos} />}
         </div>
       </div>}
