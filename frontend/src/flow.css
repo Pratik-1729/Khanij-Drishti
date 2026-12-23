@@ -226,8 +226,8 @@
 .lease3d-answer .lg-out { border:1.5px dashed var(--destructive); background:color-mix(in srgb,var(--destructive) 35%,transparent); }
 .lease3d-answer .lg-in { border:1.5px dashed var(--info); background:color-mix(in srgb,var(--info) 30%,transparent); }
 .lease3d-legend { position:absolute; left:12px; bottom:12px; z-index:2; }
-.lease3d-legend .ramp-key { display:inline-flex; align-items:center; gap:6px; }
-.lease3d-legend .ramp { display:inline-block; width:90px; height:10px; border-radius:2px; }
+.geo-legend .ramp-key { display:inline-flex; align-items:center; gap:6px; }
+.geo-legend .ramp { display:inline-block; width:90px; height:10px; border-radius:2px; }
 .lease3d-legend .credit { opacity:.8; }
 .lease3d .disclaimer { margin:0; padding:6px 12px; font-size:12px; color:var(--muted-foreground); }
 @media (max-width: 760px) { .lease3d-tools { max-width:calc(100% - 24px); top:56px; } .lease3d-answer { top:auto; bottom:64px; } }

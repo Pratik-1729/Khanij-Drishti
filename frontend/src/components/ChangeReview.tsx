@@ -5,12 +5,13 @@ import { fileUrl, leaseApi, type CandidateProps, type ChangeRun, type LeaseDetai
 import { useI18n } from '../i18n';
 import { GeoCanvas, GeoImage, GeoPath, ScaleBar, boundsOf, type Bounds } from './GeoCanvas';
 import { nearestS2 } from './LeaseAudit';
-import { LeaseTag, ReviewState, ha } from './leaseShared';
+import { LeaseTag, ReviewState, ha, MINERALS, MINERAL_RAMP, type MineralIndex } from './leaseShared';
 import { SwipeMap, type SwipeBasemap } from './SwipeMap';
 
 type Zoom = 'lease' | 'area';
 type Sensor = 's2' | 'liss4';
-type Composite = 'natural' | 'false';
+type Composite = 'natural' | 'false' | 'mineral';
+
 
 export default function ChangeReview({ district, officer, leaseId, onLease, theme }: {
   district: string; officer: string; leaseId: string | null; onLease: (id: string) => void; theme: 'light' | 'dark';
@@ -27,6 +28,7 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
   const [basemap, setBasemap] = useState<SwipeBasemap>('theme');
   const [sensor, setSensor] = useState<Sensor>('s2');
   const [composite, setComposite] = useState<Composite>('natural');
+  const [mineral, setMineral] = useState<MineralIndex>('ironoxide');
   const [mapFailed, setMapFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -73,8 +75,10 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
     const nat = of('liss4_natural');
     return composite === 'natural' && nat.length >= 2 ? nat : of('liss4_falsecolor');
   }, [layers, composite]);
-  const s2Kind = composite === 'natural' ? 's2_truecolor' : 's2_swir_falsecolor';
-  const useLiss = sensor === 'liss4' && liss.length >= 2;
+  const s2Kind = composite === 'natural' ? 's2_truecolor' : composite === 'mineral' ? `s2_min_${mineral}` : 's2_swir_falsecolor';
+  const hasMineral = useMemo(() => layers.some((l) => l.kind.startsWith('s2_min_')), [layers]);
+  // Mineral indices exist for Sentinel-2 only (LISS-IV has no SWIR bands).
+  const useLiss = sensor === 'liss4' && liss.length >= 2 && composite !== 'mineral';
   const before = useMemo(() => useLiss ? liss[0] : nearestS2(layers, run?.before_date ?? null, s2Kind), [useLiss, liss, layers, run, s2Kind]);
   const after = useMemo(() => useLiss ? liss.at(-1) ?? null : nearestS2(layers, run?.after_date ?? null, s2Kind), [useLiss, liss, layers, run, s2Kind]);
   const beforeDate = useLiss ? before?.acq_date : before?.acq_date ?? run?.before_date;
@@ -132,9 +136,14 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
               onClick={() => setSensor(k)}>{t(k === 's2' ? 'sensor_s2' : 'sensor_liss4')}</button>)}
           </div>}
           <div className="seg" role="group" aria-label={t('composite')}>
-            {(['natural', 'false'] as Composite[]).map((k) => <button key={k} type="button" className={composite === k ? 'on' : ''} aria-pressed={composite === k}
-              onClick={() => setComposite(k)}>{t(k === 'natural' ? 'composite_natural' : 'composite_false')}</button>)}
+            {(['natural', 'false', 'mineral'] as Composite[]).filter((k) => k !== 'mineral' || hasMineral).map((k) => <button key={k} type="button"
+              className={composite === k ? 'on' : ''} aria-pressed={composite === k}
+              onClick={() => setComposite(k)}>{t(`composite_${k}` as never)}</button>)}
           </div>
+          {composite === 'mineral' && <label className="map-toggle">{t('mineral_index')}
+            <select value={mineral} onChange={(e) => setMineral(e.target.value as MineralIndex)} aria-label={t('mineral_index')}>
+              {MINERALS.map((m) => <option key={m} value={m}>{t(`mineral_${m}` as never)}</option>)}
+            </select></label>}
           {!mapFailed && <div className="seg" role="group" aria-label={t('basemap')}>
             {(['theme', 'satellite'] as SwipeBasemap[]).map((b) => <button key={b} type="button" className={basemap === b ? 'on' : ''} aria-pressed={basemap === b}
               onClick={() => setBasemap(b)}>{t(b === 'theme' ? 'basemap_theme' : 'basemap_satellite')}</button>)}
@@ -176,8 +185,11 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
           <span><i className="lg-ring" />{t('audit_ring')}</span>
           <span><i className="lg-mask" />{t('change_mask')}</span>
           <span><i className="lg-sel" />{t('selected')}</span>
-          <span className="credit">{t(useLiss ? (before?.kind === 'liss4_natural' ? 'liss4_credit_natural' : 'liss4_credit') : (composite === 'natural' ? 's2_legend_natural' : 's2_legend_false'))}</span>
+          {composite === 'mineral' && <span className="ramp-key">{t('mineral_low')}<i className="ramp" style={{ background: MINERAL_RAMP }} />{t('mineral_high')}</span>}
+          <span className="credit">{t(useLiss ? (before?.kind === 'liss4_natural' ? 'liss4_credit_natural' : 'liss4_credit')
+            : composite === 'mineral' ? 'mineral_legend' : composite === 'natural' ? 's2_legend_natural' : 's2_legend_false')}</span>
         </div>
+        {composite === 'mineral' && <div className="uncertainty swipe-note"><Info size={14} />{t('mineral_note')}</div>}
         {useLiss && run && <div className="uncertainty swipe-note"><Info size={14} />{t('liss4_mask_note')}</div>}
       </main>
       <aside className="pane detail-pane" aria-label={t('candidates')}>

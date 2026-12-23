@@ -8,10 +8,10 @@ import { createGlobalTerrainProvider, createSatelliteImageryProvider } from '../
 import { useI18n } from '../i18n';
 import { boundsOf } from './GeoCanvas';
 import { nearestS2 } from './LeaseAudit';
-import { LeaseTag } from './leaseShared';
+import { LeaseTag, MINERAL_RAMP } from './leaseShared';
 
 type Fc<P> = FeatureCollection<Polygon | MultiPolygon, P>;
-type Drape = 'after' | 'before' | 'height';
+type Drape = 'after' | 'before' | 'height' | 'mineral';
 type ViewMode = 'iso' | 'top';
 
 const rings = (g: Geometry | null | undefined): Position[][] =>
@@ -73,7 +73,9 @@ export default function Lease3D({ leaseId }: { leaseId: string }) {
 
   const before = useMemo(() => nearestS2(layers, run?.before_date ?? null), [layers, run]);
   const after = useMemo(() => nearestS2(layers, run?.after_date ?? null), [layers, run]);
-  const shown = drape === 'before' ? before : drape === 'after' ? after : null;
+  const mineralLayer = useMemo(() => nearestS2(layers, run?.after_date ?? null, 's2_min_ironoxide')
+    ?? nearestS2(layers, run?.after_date ?? null, 's2_min_darkore'), [layers, run]);
+  const shown = drape === 'before' ? before : drape === 'after' ? after : drape === 'mineral' ? mineralLayer : null;
   const totals = useMemo(() => (cands?.features ?? []).reduce((a, f) => ({
     inside: a.inside + (f.properties.inside_m2 ?? 0), outside: a.outside + (f.properties.outside_m2 ?? 0),
   }), { inside: 0, outside: 0 }), [cands]);
@@ -200,8 +202,9 @@ export default function Lease3D({ leaseId }: { leaseId: string }) {
         <button type="button" className="icon-btn" aria-label={t('rotate_left')} title={t('rotate_left')} onClick={() => setHeading((h) => (h + 270) % 360)}><RotateCcw size={15} /></button>
         <button type="button" className="icon-btn" aria-label={t('rotate_right')} title={t('rotate_right')} onClick={() => setHeading((h) => (h + 90) % 360)}><RotateCw size={15} /></button>
         <div className="seg" role="group" aria-label={t('drape')}>
-          {(['before', 'after', 'height'] as Drape[]).map((d) => <button key={d} type="button" className={drape === d ? 'on' : ''} aria-pressed={drape === d}
-            onClick={() => setDrape(d)} disabled={d === 'height' && !range}>{d === 'height' ? t('drape_height') : `${t(d)} ${(d === 'before' ? before : after)?.acq_date ?? ''}`}</button>)}
+          {(['before', 'after', 'height', 'mineral'] as Drape[]).filter((d) => d !== 'mineral' || mineralLayer).map((d) => <button key={d} type="button"
+            className={drape === d ? 'on' : ''} aria-pressed={drape === d} onClick={() => setDrape(d)} disabled={d === 'height' && !range}>
+            {d === 'height' ? t('drape_height') : d === 'mineral' ? t('mineral_ironoxide') : `${t(d)} ${(d === 'before' ? before : after)?.acq_date ?? ''}`}</button>)}
         </div>
         <label className="twin-exag">{t('height_x')}
           <select value={exaggeration} onChange={(e) => setExaggeration(+e.target.value)} aria-label={t('height_x')}>
@@ -221,7 +224,8 @@ export default function Lease3D({ leaseId }: { leaseId: string }) {
         <span><i className="lg-in" />{t('change_inside')}</span>
         {drape === 'height' && range && <span className="ramp-key">
           <b>{range[0]} m</b><i className="ramp" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} /><b>{range[1]} m</b></span>}
-        <span className="credit">{drape === 'height' ? t('height_credit') : t('s2_legend_natural')}</span>
+        {drape === 'mineral' && <span className="ramp-key">{t('mineral_low')}<i className="ramp" style={{ background: MINERAL_RAMP }} />{t('mineral_high')}</span>}
+        <span className="credit">{drape === 'height' ? t('height_credit') : drape === 'mineral' ? t('mineral_legend') : t('s2_legend_natural')}</span>
       </div>
       {(mapError || flat) && <div className="twin-error" role="alert"><Info size={14} /> {mapError ?? t('twin_flat')}</div>}
     </div>

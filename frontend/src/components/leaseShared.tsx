@@ -62,3 +62,8 @@ export function SourceFilter({ value, onChange }: { value: Source; onChange: (s:
 export function validity(from: string | null | undefined, to: string | null | undefined, label: string, unknown: string) {
   return from || to ? `${label} ${from ?? '?'} → ${to ?? '?'}` : unknown;
 }
+
+/** Sentinel-2 mineral screening indices (ai/mineral_indices.py): layer kind s2_min_<key>, one sequential ramp. */
+export type MineralIndex = 'ironoxide' | 'ferrous' | 'clay' | 'darkore';
+export const MINERALS: MineralIndex[] = ['ironoxide', 'ferrous', 'clay', 'darkore'];
+export const MINERAL_RAMP = 'linear-gradient(90deg, #ffeda0, #feb24c, #f03b20, #a50f15)';

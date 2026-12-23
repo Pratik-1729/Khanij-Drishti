@@ -796,5 +796,15 @@
   "height_x": "Height ×",
   "height_credit": "Height: global 30 m DEM (AWS Terrain Tiles)",
   "lease3d_note": "Relief comes from a global ~30 m elevation model, so pits smaller than a few pixels show as shallow dips. Use Measure volume for depth and tonnes.",
-  "quality_mine_footprint": "mapped mine outline (OSM), not the legal boundary"
+  "quality_mine_footprint": "mapped mine outline (OSM), not the legal boundary",
+  "composite_mineral": "Mineral index",
+  "mineral_index": "Index",
+  "mineral_ironoxide": "Iron oxide",
+  "mineral_ferrous": "Ferrous iron",
+  "mineral_clay": "Clay / hydroxyl",
+  "mineral_darkore": "Dark ore / coal",
+  "mineral_low": "lower",
+  "mineral_high": "higher",
+  "mineral_legend": "Sentinel-2 band ratio on bare ground over a grey copy of the scene © ESA Copernicus",
+  "mineral_note": "Screening index from 7 multispectral bands: it shows where exposed rock looks like this mineral group, not what the mineral is or its grade. Colours are relative within one scene."
 }
