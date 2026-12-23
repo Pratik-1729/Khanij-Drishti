@@ -448,3 +448,23 @@ FeatureCollection with `area_ha_stated`, `area_ha_drawn`, `boundary_quality`, `s
 Alerts & map draws these as dotted outlines labelled with the lessee and quality.
 
     cd api && python -m app.lease_import --meta meta.csv --corners corners.csv --out ../data/14_app_data/leases/reference_leases.geojson
+
+## 16. Lease alerts and the step-by-step flow (`lease_alerts`)
+
+One lease alert per lease with change near or inside it, or a met halt rule. It moves between stages:
+
+| Stage | Inbox (frontend role) | Actions that fit |
+|---|---|---|
+| `officer_review` | Mining officer | `save_step` (`data.step` one of alert, boundary, volume, records, environment, decide), `close` (note), `send_to_squad` (note = what to check), `recommend_halt` (note; simulated leases only) |
+| `field_check` | Flying squad | `submit_field` (`data`: digging_seen, machines_present, vehicles_loading, pillars_found, illegal_activity_seen yes/no, photos; note) |
+| `awaiting_collector` | District Collector | `approve` (runs the halt approval, opens the case and drafts the EN/MR order), `return` (note; rejects the pending recommendation) |
+| `closed` (`outcome` no_issue) | Collector, "Closed by officer" | `confirm_closed`, `reopen` (note) |
+| `order_issued` | none | none |
+
+There is no sign-in and no role check on the server: any caller may send any action that fits the stage
+(409 otherwise). The role dropdown in the top bar picks the inbox.
+
+- `POST /lease-alerts/scan?district=` raises alerts; idempotent (one open alert per lease).
+- `GET /lease-alerts?stage=&district=&outcome=` lists alerts, highest risk and largest outside change first.
+- `GET /lease-alerts/{id}` returns the alert with `steps`, `field_report`, `case_id` and `history` (from `audit_log`).
+- `POST /lease-alerts/{id}/actions` with `{"action", "actor"?, "note"?, "data"?}`.

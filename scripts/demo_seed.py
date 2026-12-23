@@ -106,6 +106,10 @@ def main() -> int:
         ensure_change_run(aoi)
 
     print("==> Halt recommendations")
+    for district in ("Chandrapur", "Nagpur"):
+        raised = call("POST", f"/lease-alerts/scan?district={district}")
+        check(f"lease alerts raised ({district})", bool(raised["created"] or raised["already_open"]),
+              f"{len(raised['created'])} new, {len(raised['already_open'])} already open")
     scan = call("POST", "/halt-recommendations/scan")
     pending = call("GET", "/halt-recommendations?status=pending")
     check("halt queue", bool(pending), f"{len(scan['created'])} new, {len(pending)} pending")

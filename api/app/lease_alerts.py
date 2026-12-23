@@ -1,0 +1,219 @@
+"""Step-by-step flow per lease alert: inboxes per role and the hand-offs between them.
+
+A lease alert is one lease with something to look at (change near or inside it, or a halt rule met).
+It sits in exactly one inbox at a time:
+
+  officer_review  -> mining officer   (6 guided steps, then close / send to squad / recommend halt)
+  field_check     -> flying squad     (field verification team; reports back to the officer)
+  awaiting_collector -> Collector     (approve the halt order, or return to the officer)
+  closed / order_issued               (Collector can still see closed alerts and send one back)
+
+There is no sign-in and no role check here: the server only keeps each alert's stage and refuses an
+action that does not fit that stage. The frontend's role dropdown decides which inbox to show. Every
+move writes an audit_log row. Nothing here acts on a lease; a halt order exists only after the Collector approves it.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from .audit import lease_audit
+from .cases import NotFound, WorkflowError, _audit, decide_halt, lease_risk
+from .db import cursor, one, rows
+
+OPEN = ("officer_review", "field_check", "awaiting_collector")
+OWNER = {"officer_review": "officer", "field_check": "squad", "awaiting_collector": "collector"}
+OFFICER_STEPS = ("alert", "boundary", "volume", "records", "environment", "decide")
+SQUAD_CHECKS = ("digging_seen", "machines_present", "vehicles_loading", "pillars_found")
+
+
+def _reason(lease: dict, risk: dict | None) -> dict[str, Any]:
+    r = {"flags": [f for f in lease["flags"] if f != "no_change"],
+         "outside_change_m2": float(lease["outside_change_m2"]),
+         "inside_change_m2": float(lease["inside_change_m2"]),
+         "change_job_id": str(lease["job_id"]) if lease.get("job_id") else None,
+         "simulated": bool(lease["simulated"])}
+    if risk:
+        r.update({"risk_score": risk["score"], "risk_level": risk["level"],
+                  "halt_basis": risk["halt_basis"]})
+    return r
+
+
+def scan(district: str | None = None) -> dict[str, Any]:
+    """Raise an alert for each lease with change or a met halt rule and no open alert. Idempotent."""
+    created, skipped = [], []
+    for lease in lease_audit(district=district)["leases"]:
+        risk = None
+        if lease["simulated"]:
+            try:
+                risk = lease_risk(lease["lease_id"])
+            except Exception:  # records missing for this lease: judge on change alone
+                risk = None
+        has_change = any(f != "no_change" for f in lease["flags"])
+        if not has_change and not (risk and risk["halt_recommended"]):
+            continue
+        with cursor() as cur:
+            cur.execute("SELECT alert_id FROM lease_alerts WHERE lease_id=%s AND stage = ANY(%s)",
+                        (lease["lease_id"], list(OPEN)))
+            if cur.fetchone():
+                skipped.append(lease["lease_id"])
+                continue
+            cur.execute("SELECT 'LA-' || lpad(nextval('lease_alert_seq')::text, 4, '0') AS id")
+            alert_id = cur.fetchone()["id"]
+            cur.execute("""INSERT INTO lease_alerts (alert_id, lease_id, district, reason)
+                           VALUES (%s,%s,%s,%s)""",
+                        (alert_id, lease["lease_id"], lease["district"], Jsonb(_reason(lease, risk))))
+            _audit(cur, "system", "lease_alert", alert_id, "raised",
+                   {"lease_id": lease["lease_id"], "to": "officer_review"})
+        created.append({"alert_id": alert_id, "lease_id": lease["lease_id"]})
+    return {"created": created, "already_open": skipped}
+
+
+SUMMARY_SQL = """
+SELECT a.alert_id, a.lease_id, a.district, a.stage, a.reason, a.field_request, a.outcome, a.closed_note,
+       a.collector_reviewed, a.case_id, a.created_at, a.updated_at,
+       (a.field_report IS NOT NULL) AS has_field_report,
+       l.lessee, l.mineral, l.simulated, l.boundary_quality
+FROM lease_alerts a JOIN leases l USING (lease_id)
+WHERE (%(d)s::text IS NULL OR a.district = %(d)s::text) AND {where}
+ORDER BY coalesce((a.reason->>'risk_score')::float, 0) DESC, (a.reason->>'outside_change_m2')::float DESC NULLS LAST,
+         a.updated_at DESC
+"""
+
+
+STAGES = (*OPEN, "order_issued", "closed")
+
+
+def list_alerts(stage: str | None = None, district: str | None = None, outcome: str | None = None) -> list[dict]:
+    """Alerts at one stage (or all). Closed alerts the Collector has not looked at come first."""
+    if stage and stage not in STAGES:
+        raise WorkflowError(f"stage must be one of {', '.join(STAGES)}.")
+    where = "(%(s)s::text IS NULL OR a.stage = %(s)s::text) AND (%(o)s::text IS NULL OR a.outcome = %(o)s::text)"
+    out = rows(SUMMARY_SQL.format(where=where), {"d": district, "s": stage, "o": outcome})
+    if stage == "closed":
+        out.sort(key=lambda r: (r["collector_reviewed"], -r["updated_at"].timestamp()))
+    return out
+
+
+def get_alert(alert_id: str) -> dict[str, Any]:
+    a = one("""SELECT a.*, l.lessee, l.mineral, l.simulated, l.boundary_quality, l.valid_from, l.valid_to
+               FROM lease_alerts a JOIN leases l USING (lease_id) WHERE a.alert_id=%s""", (alert_id,))
+    if not a:
+        raise NotFound("lease alert not found")
+    a["owner_role"] = OWNER.get(a["stage"])
+    a["history"] = rows("""SELECT at, actor, action, detail FROM audit_log
+                           WHERE entity='lease_alert' AND entity_id=%s ORDER BY at, event_id""", (alert_id,))
+    return a
+
+
+def _move(cur, alert_id: str, actor: str, action: str, to: str | None, detail: dict, **cols) -> None:
+    sets = ["updated_at=now()"] + ([("stage=%(to)s")] if to else []) + [f"{k}=%({k})s" for k in cols]
+    params = {"id": alert_id, "to": to, **{k: (Jsonb(v) if isinstance(v, (dict, list)) else v) for k, v in cols.items()}}
+    cur.execute(f"UPDATE lease_alerts SET {', '.join(sets)} WHERE alert_id=%(id)s", params)
+    _audit(cur, actor, "lease_alert", alert_id, action, {**detail, **({"to": to} if to else {})})
+
+
+ACTOR = {"officer_review": "Mining officer", "field_check": "Flying squad", "awaiting_collector": "District Collector",
+         "closed": "District Collector"}
+
+
+def act(alert_id: str, action: str, actor: str | None = None, note: str | None = None,
+        data: dict | None = None) -> dict[str, Any]:
+    """Apply one action. It must fit the alert's current stage; who sends it is not checked."""
+    note = (note or "").strip() or None
+    data = data or {}
+    a = get_alert(alert_id)
+    stage = a["stage"]
+    actor = (actor or "").strip() or ACTOR.get(stage, "Officer")
+
+    def need(at: str) -> None:
+        if stage != at:
+            raise WorkflowError(f"This alert is at '{stage}', so it cannot be '{action}' now.")
+
+    def need_note(what: str) -> str:
+        if not note:
+            raise WorkflowError(f"A note is required to {what}.")
+        return note
+
+    if action == "save_step":                      # officer records a step's answer; no hand-off
+        need("officer_review")
+        step = data.get("step")
+        if step not in OFFICER_STEPS:
+            raise WorkflowError(f"step must be one of {', '.join(OFFICER_STEPS)}.")
+        steps = dict(a["steps"] or {})
+        steps[step] = {"answer": data.get("answer"), "note": note, "by": actor}
+        with cursor() as cur:
+            _move(cur, alert_id, actor, "step_saved", None, {"step": step, "answer": data.get("answer")}, steps=steps)
+    elif action == "close":                        # officer: no issue
+        need("officer_review")
+        n = need_note("close an alert as no issue")
+        with cursor() as cur:
+            _move(cur, alert_id, actor, "closed_no_issue", "closed", {"note": n},
+                  outcome="no_issue", closed_note=n, collector_reviewed=False)
+    elif action == "send_to_squad":                # officer: ask the field team to check
+        need("officer_review")
+        n = need_note("tell the flying squad what to check")
+        with cursor() as cur:
+            _move(cur, alert_id, actor, "sent_to_squad", "field_check", {"note": n}, field_request=n)
+    elif action == "submit_field":                 # squad: report back to the officer
+        need("field_check")
+        report = {k: bool(data.get(k)) for k in SQUAD_CHECKS}
+        if data.get("illegal_activity_seen") not in (True, False):
+            raise WorkflowError("Say whether illegal activity was seen (yes or no).")
+        report.update({"illegal_activity_seen": data["illegal_activity_seen"], "note": note, "by": actor,
+                       "photos": data.get("photos") or []})
+        with cursor() as cur:
+            _move(cur, alert_id, actor, "field_report_submitted", "officer_review",
+                  {"illegal_activity_seen": report["illegal_activity_seen"]}, field_report=report)
+    elif action == "recommend_halt":               # officer: send to the Collector
+        need("officer_review")
+        n = need_note("recommend a halt")
+        if not a["simulated"]:
+            raise WorkflowError("Dispatch and production records are not connected for real leases, so a halt "
+                                "cannot be recommended here. Close the alert or send it to the flying squad.")
+        risk = lease_risk(a["lease_id"])
+        with cursor() as cur:
+            cur.execute("SELECT rec_id FROM halt_recommendations WHERE lease_id=%s AND status='pending'",
+                        (a["lease_id"],))
+            row = cur.fetchone()
+            if row:
+                rec_id = row["rec_id"]
+            else:
+                from uuid import uuid4
+                rec_id = uuid4()
+                cur.execute("INSERT INTO halt_recommendations (rec_id, lease_id, basis, risk) VALUES (%s,%s,%s,%s)",
+                            (rec_id, a["lease_id"], risk["halt_basis"], Jsonb(risk)))
+                _audit(cur, actor, "halt_recommendation", rec_id, "raised",
+                       {"lease_id": a["lease_id"], "basis": risk["halt_basis"], "alert_id": alert_id})
+            _move(cur, alert_id, actor, "halt_recommended", "awaiting_collector",
+                  {"note": n, "rec_id": str(rec_id)}, rec_id=str(rec_id))
+    elif action == "approve":                      # Collector: issue the order
+        need("awaiting_collector")
+        res = decide_halt(a["rec_id"], "approve", actor, note or "Approved by the District Collector")
+        with cursor() as cur:
+            _move(cur, alert_id, actor, "order_approved", "order_issued", {"case_id": res.get("case_id")},
+                  case_id=res.get("case_id"), outcome="order_issued")
+    elif action == "return":                       # Collector: back to the officer
+        need("awaiting_collector")
+        n = need_note("return a case to the officer")
+        decide_halt(a["rec_id"], "reject", actor, f"Returned to the mining officer: {n}")
+        with cursor() as cur:
+            _move(cur, alert_id, actor, "returned_to_officer", "officer_review", {"note": n}, rec_id=None)
+    elif action in ("confirm_closed", "reopen"):   # Collector oversight of closed alerts
+        if stage != "closed":
+            raise WorkflowError("Only closed alerts can be confirmed or sent back.")
+        with cursor() as cur:
+            if action == "confirm_closed":
+                _move(cur, alert_id, actor, "closure_confirmed", None, {"note": note}, collector_reviewed=True)
+            else:
+                n = need_note("send a closed alert back to the officer")
+                cur.execute("SELECT 1 FROM lease_alerts WHERE lease_id=%s AND stage = ANY(%s)",
+                            (a["lease_id"], list(OPEN)))
+                if cur.fetchone():
+                    raise WorkflowError("This lease already has an open alert.")
+                _move(cur, alert_id, actor, "reopened_by_collector", "officer_review", {"note": n},
+                      outcome=None, collector_reviewed=True)
+    else:
+        raise WorkflowError(f"Unknown action '{action}'.")
+    return get_alert(alert_id)

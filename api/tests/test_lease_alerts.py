@@ -1,0 +1,108 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from api.app import lease_alerts
+from api.app.cases import WorkflowError
+
+RISK = {"score": 71.0, "level": "high", "halt_recommended": True, "halt_basis": ["over_quota"],
+        "period": {"start": "2024-01", "end": "2025-12"}}
+
+
+@unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "needs TEST_DATABASE_URL (PostGIS)")
+class LeaseAlertFlowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from pathlib import Path
+        from api.app import load
+        from api.app.db import pool
+        from api.app.migrations import apply_migrations
+        app_dir = Path(load.__file__).parent
+        with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn, conn.cursor() as cur:
+            cur.execute((app_dir / "schema.sql").read_text(encoding="utf-8"))
+            load.load_aois(cur)
+            load.load_leases(cur)
+            conn.commit()
+        pool.open()
+        apply_migrations()
+        from api.app.db import rows
+        cls.leases = rows("SELECT lease_id, district, simulated FROM leases WHERE simulated ORDER BY lease_id LIMIT 2")
+
+    def setUp(self):
+        from api.app.db import cursor
+        with cursor() as cur:
+            cur.execute("TRUNCATE lease_alerts")
+            cur.execute("DELETE FROM halt_recommendations")
+
+    def _audit(self, flagged):
+        return {"leases": [{"lease_id": l["lease_id"], "district": l["district"], "simulated": True,
+                            "flags": ["outside_boundary_candidate"] if l["lease_id"] in flagged else ["no_change"],
+                            "outside_change_m2": 16000.0 if l["lease_id"] in flagged else 0.0,
+                            "inside_change_m2": 0.0, "job_id": None} for l in self.leases]}
+
+    def _scan(self, flagged, risk=None):
+        quiet = dict(RISK, halt_recommended=False, halt_basis=[])
+        with patch.object(lease_alerts, "lease_audit", return_value=self._audit(flagged)), \
+             patch.object(lease_alerts, "lease_risk", return_value=risk or quiet):
+            return lease_alerts.scan()
+
+    def test_scan_raises_one_open_alert_per_flagged_lease(self):
+        a, b = (l["lease_id"] for l in self.leases)
+        self.assertEqual([c["lease_id"] for c in self._scan({a})["created"]], [a])
+        again = self._scan({a})
+        self.assertEqual(again["created"], [])
+        self.assertEqual(again["already_open"], [a])
+        self.assertEqual([i["lease_id"] for i in lease_alerts.list_alerts("officer_review")], [a])
+        self.assertEqual(lease_alerts.list_alerts("field_check"), [])
+
+    def test_full_path_officer_squad_collector(self):
+        a = self.leases[0]["lease_id"]
+        alert_id = self._scan({a})["created"][0]["alert_id"]
+        lease_alerts.act(alert_id, "save_step", "Officer", "pit edge visible",
+                         {"step": "alert", "answer": "real_change"})
+        with self.assertRaises(WorkflowError):
+            lease_alerts.act(alert_id, "submit_field", "Squad", None, {"illegal_activity_seen": True})
+        with self.assertRaises(WorkflowError):
+            lease_alerts.act(alert_id, "send_to_squad", "Officer", None)
+        lease_alerts.act(alert_id, "send_to_squad", "Officer", "Check the north-east pit edge")
+        self.assertEqual(lease_alerts.list_alerts("field_check")[0]["alert_id"], alert_id)
+        lease_alerts.act(alert_id, "submit_field", "Squad", "Two excavators working",
+                         {"digging_seen": True, "machines_present": True, "illegal_activity_seen": True})
+        with patch.object(lease_alerts, "lease_risk", return_value=RISK):
+            got = lease_alerts.act(alert_id, "recommend_halt", "Officer", "Outside boundary, confirmed")
+        self.assertEqual(got["stage"], "awaiting_collector")
+        with patch.object(lease_alerts, "decide_halt", return_value={"case_id": "CASE-2026-0099"}) as dh:
+            got = lease_alerts.act(alert_id, "approve", "Collector", None)
+        self.assertEqual(dh.call_args.args[1], "approve")
+        self.assertEqual((got["stage"], got["case_id"], got["outcome"]), ("order_issued", "CASE-2026-0099", "order_issued"))
+        self.assertTrue(got["field_report"]["illegal_activity_seen"])
+        self.assertEqual(got["steps"]["alert"]["answer"], "real_change")
+        actions = [h["action"] for h in got["history"]]
+        self.assertEqual(actions, ["raised", "step_saved", "sent_to_squad", "field_report_submitted",
+                                   "halt_recommended", "order_approved"])
+
+    def test_collector_sees_and_can_reopen_closed_alerts(self):
+        a = self.leases[0]["lease_id"]
+        alert_id = self._scan({a})["created"][0]["alert_id"]
+        lease_alerts.act(alert_id, "close", "Officer", "Seasonal crop change only")
+        self.assertEqual(lease_alerts.list_alerts("awaiting_collector"), [])
+        self.assertEqual(lease_alerts.list_alerts("closed", outcome="no_issue")[0]["alert_id"], alert_id)
+        got = lease_alerts.act(alert_id, "reopen", "Collector", "Look again at the east edge")
+        self.assertEqual(got["stage"], "officer_review")
+
+    def test_collector_return_rejects_the_recommendation(self):
+        a = self.leases[0]["lease_id"]
+        alert_id = self._scan({a})["created"][0]["alert_id"]
+        with patch.object(lease_alerts, "lease_risk", return_value=RISK):
+            lease_alerts.act(alert_id, "recommend_halt", "Officer", "Over quota")
+        with self.assertRaises(WorkflowError):
+            lease_alerts.act(alert_id, "return", "Collector", None)
+        got = lease_alerts.act(alert_id, "return", "Collector", "Attach the field report first")
+        self.assertEqual(got["stage"], "officer_review")
+        from api.app.db import one
+        self.assertEqual(one("SELECT status FROM halt_recommendations WHERE lease_id=%s", (a,))["status"], "rejected")
+
+
+if __name__ == "__main__":
+    unittest.main()

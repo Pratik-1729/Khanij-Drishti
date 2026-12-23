@@ -16,7 +16,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFil
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import assets as asset_store
@@ -24,7 +24,7 @@ from .aois import AOIS
 from .audit import lease_audit
 from .reconcile import LeaseNotFound, RecordsUnavailable, verify_lease
 from . import cases as case_flow
-from . import land_ai, lease_volume
+from . import land_ai, lease_alerts, lease_volume
 from .terrain import TerrainInputError
 from fastapi.responses import PlainTextResponse
 from .change import DEFAULT_PARAMETERS as CHANGE_DEFAULTS
@@ -743,6 +743,36 @@ def halt_list(status: Optional[str] = Query(None, pattern="^(pending|approved|re
           summary="Officer approves or rejects a halt recommendation, with a reason")
 def halt_decide(rec_id: UUID, body: HaltDecision):
     return _flow(case_flow.decide_halt, rec_id, body.decision, body.officer, body.reason)
+
+
+class AlertAction(BaseModel):
+    action: str
+    actor: Optional[str] = None
+    note: Optional[str] = None
+    data: dict = Field(default_factory=dict)
+
+
+@app.post("/lease-alerts/scan", summary="Raise a lease alert for each lease with change or a met halt rule")
+def lease_alerts_scan(district: Optional[str] = None):
+    return lease_alerts.scan(district)
+
+
+@app.get("/lease-alerts", summary="Lease alerts by stage (each role's inbox is one stage; no role check)")
+def lease_alerts_list(stage: Optional[str] = None, district: Optional[str] = None,
+                      outcome: Optional[str] = Query(None, pattern="^(no_issue|order_issued)$")):
+    return _flow(lease_alerts.list_alerts, stage, district, outcome)
+
+
+@app.get("/lease-alerts/{alert_id}", summary="One lease alert with its saved steps, field report and history")
+def lease_alert_get(alert_id: str):
+    return _flow(lease_alerts.get_alert, alert_id)
+
+
+@app.post("/lease-alerts/{alert_id}/actions",
+          summary="Save a step or move the alert on (close, send_to_squad, submit_field, recommend_halt, "
+                  "approve, return, confirm_closed, reopen)")
+def lease_alert_act(alert_id: str, body: AlertAction):
+    return _flow(lease_alerts.act, alert_id, body.action, body.actor, body.note, body.data)
 
 
 @app.post("/cases", status_code=201, summary="Open an enforcement case with a hashed evidence manifest")
