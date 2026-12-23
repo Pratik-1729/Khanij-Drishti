@@ -175,7 +175,8 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
     setNote(saved?.note ?? '');
   }, [step, alert]);
 
-  if (error) return <section className="screen-page"><div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div></section>;
+  // Only a failed load replaces the page; a refused action (missing note, wrong stage) shows above the step.
+  if (error && !alert) return <section className="screen-page"><div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div></section>;
   if (!alert) return <section className="screen-page"><div className="pane-empty">{t('loading')}</div></section>;
   const lease = alert.lease_id;
   const scope = alert.district ?? district;
@@ -210,6 +211,7 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
         </li>)}
       </ol>
     </header>
+    {error && <div className="error" role="alert"><Info size={16} />{error}</div>}
     {alert.returned_note && <div className="returned-bar" role="note"><Undo2 size={16} />
       <strong>{t(alert.returned_note.from === 'collector_reopen' ? 'reopened_by_collector' : 'returned_by_collector')}:</strong>
       <span>“{alert.returned_note.note}” · {alert.returned_note.by}</span></div>}
