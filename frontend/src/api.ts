@@ -268,3 +268,36 @@ export const envApi = {
   setCondition: (id: string, conditionId: string, body: { officer: string; status: EcStatus; note?: string }) =>
     send<EcCondition>('PUT', `/leases/${encodeURIComponent(id)}/ec-checklist/${conditionId}`, body),
 };
+
+// ---- Step-by-step flow per lease alert (DATA_CONTRACT section 16)
+export type AlertStage = 'officer_review' | 'field_check' | 'awaiting_collector' | 'order_issued' | 'closed';
+export type OfficerStep = 'alert' | 'boundary' | 'volume' | 'records' | 'environment' | 'decide';
+export interface AlertReason {
+  flags: string[]; outside_change_m2: number; inside_change_m2: number; change_job_id: string | null; simulated: boolean;
+  risk_score?: number; risk_level?: string; halt_basis?: string[];
+}
+export interface LeaseAlertSummary {
+  alert_id: string; lease_id: string; district: string | null; stage: AlertStage; reason: AlertReason;
+  field_request: string | null; outcome: 'no_issue' | 'order_issued' | null; closed_note: string | null;
+  collector_reviewed: boolean; case_id: string | null; created_at: string; updated_at: string; has_field_report: boolean;
+  lessee: string | null; mineral: string | null; simulated: boolean; boundary_quality: string | null;
+}
+export interface FieldReport {
+  digging_seen: boolean; machines_present: boolean; vehicles_loading: boolean; pillars_found: boolean;
+  illegal_activity_seen: boolean; note: string | null; by: string; photos: unknown[];
+}
+export interface LeaseAlert extends Omit<LeaseAlertSummary, 'has_field_report'> {
+  steps: Partial<Record<OfficerStep, { answer: string | null; note: string | null; by: string }>>;
+  field_report: FieldReport | null; rec_id: string | null; owner_role: 'officer' | 'squad' | 'collector' | null;
+  valid_from: string | null; valid_to: string | null;
+  history: { at: string; actor: string; action: string; detail: Record<string, unknown> }[];
+}
+export interface AlertActionBody { action: string; actor?: string; note?: string; data?: Record<string, unknown> }
+export const alertApi = {
+  scan: (district?: string) =>
+    send<{ created: unknown[]; already_open: string[] }>('POST', `/lease-alerts/scan${district ? `?district=${encodeURIComponent(district)}` : ''}`, {}),
+  list: (stage?: AlertStage, district?: string, outcome?: 'no_issue' | 'order_issued') =>
+    get<LeaseAlertSummary[]>('/lease-alerts', { stage, district, outcome }),
+  get: (id: string) => get<LeaseAlert>(`/lease-alerts/${encodeURIComponent(id)}`),
+  act: (id: string, body: AlertActionBody) => send<LeaseAlert>('POST', `/lease-alerts/${encodeURIComponent(id)}/actions`, body),
+};

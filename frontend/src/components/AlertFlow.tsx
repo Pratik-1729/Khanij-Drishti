@@ -1,0 +1,249 @@
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, ClipboardCheck, Inbox, Info, Send, ShieldAlert, XCircle } from 'lucide-react';
+import { alertApi, caseApi, type LeaseAlert, type LeaseAlertSummary, type LeaseRisk, type OfficerStep } from '../api';
+import { useI18n } from '../i18n';
+import type { Role } from './TopBar';
+import { FlagChip, LeaseTag, RiskBadge, ha } from './leaseShared';
+
+const ChangeReview = lazy(() => import('./ChangeReview'));
+const LeaseAudit = lazy(() => import('./LeaseAudit'));
+const TerrainWorkbench = lazy(() => import('./TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
+const Reconciliation = lazy(() => import('./Reconciliation'));
+const Environment = lazy(() => import('./Environment'));
+
+type Key = Parameters<ReturnType<typeof useI18n>['t']>[0];
+const STEPS: OfficerStep[] = ['alert', 'boundary', 'volume', 'records', 'environment', 'decide'];
+/** The answers an officer can record on each step (the decide step has its own actions). */
+const ANSWERS: Record<Exclude<OfficerStep, 'decide'>, string[]> = {
+  alert: ['real_change', 'seasonal', 'not_sure'],
+  boundary: ['outline_ok', 'outline_wrong'],
+  volume: ['volume_accepted', 'needs_survey'],
+  records: ['records_noted'],
+  environment: ['env_checked'],
+};
+const ROLE_STAGE = { officer: 'officer_review', squad: 'field_check', collector: 'awaiting_collector' } as const;
+const noop = () => {};
+const scanned = new Set<string>();
+
+/** Landing page for every role: their inbox, or one alert's guided steps. */
+export default function AlertFlow({ role, district, theme, officer }: {
+  role: Role; district: string; theme: 'light' | 'dark'; officer: string;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => { setOpen(null); }, [role, district]);
+  if (open && role === 'officer') {
+    return <OfficerCase alertId={open} district={district} theme={theme} officer={officer}
+      onExit={(msg) => { setOpen(null); setNotice(msg); }} />;
+  }
+  return <RoleInbox role={role} district={district} notice={notice} onOpen={(id) => { setNotice(null); setOpen(id); }} />;
+}
+
+// ------------------------------------------------------------------ inbox
+function RoleInbox({ role, district, notice, onOpen }: {
+  role: Role; district: string; notice: string | null; onOpen: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const [items, setItems] = useState<LeaseAlertSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setItems(null); setError(null);
+    const key = district || '*';
+    (scanned.has(key) ? Promise.resolve() : alertApi.scan(district || undefined).then(() => { scanned.add(key); }))
+      .catch(() => { /* scan is best effort; the list still loads */ })
+      .then(() => alertApi.list(ROLE_STAGE[role], district || undefined))
+      .then((r) => { if (live) setItems(r); })
+      .catch((e: Error) => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [role, district]);
+  const guided = role === 'officer';
+  return <section className="screen-page guided-inbox">
+    <header className="screen-heading">
+      <div>
+        <div className="eyebrow">{t(`role_${role}` as Key)} · {district || t('all_districts')}</div>
+        <h1>{t(`inbox_title_${role}` as Key)}</h1>
+        <p>{t(`inbox_hint_${role}` as Key)}</p>
+      </div>
+    </header>
+    {notice && <div className="flow-notice" role="status"><Check size={16} />{notice}</div>}
+    {error && <div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div>}
+    {!guided && <div className="sample-notice" role="note"><Info size={17} aria-hidden="true" /><span>{t('inbox_next_phase')}</span></div>}
+    {!items && !error && <div className="pane-empty">{t('loading')}</div>}
+    {items && items.length === 0 && <div className="inbox-empty"><Inbox size={22} /><strong>{t('inbox_empty')}</strong></div>}
+    {items && items.length > 0 && <ol className="inbox-list">
+      {items.map((a) => <li key={a.alert_id}>
+        <button type="button" className="inbox-card" onClick={() => onOpen(a.alert_id)} disabled={!guided}>
+          <span className="inbox-card-main">
+            <span className="inbox-card-title"><strong>{a.lease_id}</strong><LeaseTag simulated={a.simulated} quality={a.boundary_quality} /></span>
+            <span className="muted">{a.lessee ?? '–'} · {a.mineral ?? '–'} · {a.district ?? '–'}</span>
+            <span className="inbox-card-flags">
+              {a.reason.flags.map((f) => <FlagChip key={f} flag={f} />)}
+              {a.reason.halt_basis?.includes('over_quota') && <FlagChip flag="over_quota" />}
+              {a.has_field_report && <span className="flag-chip info"><ClipboardCheck size={13} />{t('field_report_in')}</span>}
+            </span>
+            {a.field_request && role === 'squad' && <span className="inbox-card-request">{a.field_request}</span>}
+          </span>
+          <span className="inbox-card-side">
+            <span className="inbox-metric"><b>{ha(a.reason.outside_change_m2)} ha</b><small>{t('outside_lease')}</small></span>
+            {a.reason.risk_score != null && <RiskBadge score={a.reason.risk_score} level={a.reason.risk_level ?? 'low'} />}
+            {guided && <span className="btn primary">{t('open_alert')}<ArrowRight size={14} /></span>}
+          </span>
+        </button>
+      </li>)}
+    </ol>}
+  </section>;
+}
+
+// ------------------------------------------------------------------ officer guided case
+function OfficerCase({ alertId, district, theme, officer, onExit }: {
+  alertId: string; district: string; theme: 'light' | 'dark'; officer: string; onExit: (msg: string | null) => void;
+}) {
+  const { t } = useI18n();
+  const [alert, setAlert] = useState<LeaseAlert | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<OfficerStep>('alert');
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    alertApi.get(alertId).then(setAlert).catch((e: Error) => setError(e.message));
+  }, [alertId]);
+  // Real leases have no dispatch or EC records connected: those steps are skipped, with the reason shown.
+  const skipped = useMemo(() => new Set<OfficerStep>(alert && !alert.simulated ? ['records', 'environment'] : []), [alert]);
+  const steps = STEPS.filter((s) => !skipped.has(s));
+  const idx = steps.indexOf(step);
+  useEffect(() => {
+    const saved = alert?.steps?.[step];
+    setAnswer(saved?.answer ?? null);
+    setNote(saved?.note ?? '');
+  }, [step, alert]);
+
+  if (error) return <section className="screen-page"><div className="error" role="alert"><Info size={16} />{t('api_error')} <small>({error})</small></div></section>;
+  if (!alert) return <section className="screen-page"><div className="pane-empty">{t('loading')}</div></section>;
+  const lease = alert.lease_id;
+  const scope = alert.district ?? district;
+
+  const go = async (to: number) => {
+    setError(null);
+    if (step !== 'decide' && (answer || note.trim())) {
+      setBusy(true);
+      try {
+        setAlert(await alertApi.act(alertId, { action: 'save_step', actor: officer, note: note.trim() || undefined,
+          data: { step, answer } }));
+      } catch (e) { setError((e as Error).message); setBusy(false); return; }
+      setBusy(false);
+    }
+    setStep(steps[Math.max(0, Math.min(steps.length - 1, to))]);
+  };
+
+  return <section className="screen-page guided-case">
+    <header className="guided-head">
+      <button type="button" className="btn ghost" onClick={() => onExit(null)}><ArrowLeft size={14} />{t('back_to_inbox')}</button>
+      <div className="guided-title">
+        <strong>{lease}</strong><LeaseTag simulated={alert.simulated} quality={alert.boundary_quality} />
+        <span className="muted">{alert.lessee ?? '–'} · {alert.mineral ?? '–'} · {alert.alert_id}</span>
+      </div>
+      <ol className="guided-steps" aria-label={t('guided_steps')}>
+        {steps.map((s, i) => <li key={s} className={s === step ? 'on' : alert.steps?.[s] ? 'done' : ''}>
+          <button type="button" onClick={() => go(i)} aria-current={s === step ? 'step' : undefined}>
+            <span className="guided-step-n">{alert.steps?.[s] && s !== step ? <Check size={12} /> : i + 1}</span>
+            {t(`step_${s}` as Key)}
+          </button>
+        </li>)}
+      </ol>
+    </header>
+    {alert.field_report && <FieldReportBar alert={alert} />}
+    {skipped.size > 0 && step === 'volume' && <div className="sample-notice" role="note"><Info size={17} /><span>{t('steps_skipped_real')}</span></div>}
+    <div className={`guided-body ${step === 'volume' ? 'terrain-content' : ''}`}>
+      <Suspense fallback={<div className="pane-empty">{t('loading_workspace')}</div>}>
+        {step === 'alert' && <ChangeReview district={scope} officer={officer} leaseId={lease} onLease={noop} theme={theme} />}
+        {step === 'boundary' && <LeaseAudit district={scope} officer={officer} selected={lease} onSelect={noop} onReviewChange={noop} />}
+        {step === 'volume' && <TerrainWorkbench theme={theme} leaseId={lease} officer={officer} onLease={noop} onOpen={noop} />}
+        {step === 'records' && <Reconciliation district={scope} leaseId={lease} onLease={noop} />}
+        {step === 'environment' && <Environment district={scope} officer={officer} leaseId={lease} onLease={noop} />}
+        {step === 'decide' && <DecidePanel alert={alert} officer={officer} onDone={onExit} onError={setError} />}
+      </Suspense>
+    </div>
+    {step !== 'decide' && <footer className="guided-foot">
+      <div className="guided-question">
+        <span className="eyebrow">{t('step')} {idx + 1} / {steps.length}</span>
+        <strong>{t(`q_${step}` as Key)}</strong>
+      </div>
+      <div className="seg" role="radiogroup" aria-label={t(`q_${step}` as Key)}>
+        {ANSWERS[step].map((a) => <button key={a} type="button" role="radio" aria-checked={answer === a}
+          className={answer === a ? 'on' : ''} onClick={() => setAnswer(answer === a ? null : a)}>{t(`ans_${a}` as Key)}</button>)}
+      </div>
+      <input className="guided-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('note_optional')}
+        aria-label={t('note_optional')} />
+      <div className="guided-nav">
+        <button type="button" className="btn" disabled={idx === 0 || busy} onClick={() => go(idx - 1)}><ArrowLeft size={14} />{t('back')}</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => go(idx + 1)}>{t('next')}<ArrowRight size={14} /></button>
+      </div>
+    </footer>}
+  </section>;
+}
+
+function FieldReportBar({ alert }: { alert: LeaseAlert }) {
+  const { t } = useI18n();
+  const r = alert.field_report!;
+  return <div className={`field-report-bar ${r.illegal_activity_seen ? 'critical' : 'ok'}`} role="note">
+    <ClipboardCheck size={16} />
+    <strong>{t('field_report')}:</strong>
+    <span>{r.illegal_activity_seen ? t('field_illegal_yes') : t('field_illegal_no')}</span>
+    {r.note && <span className="muted">“{r.note}” · {r.by}</span>}
+  </div>;
+}
+
+function DecidePanel({ alert, officer, onDone, onError }: {
+  alert: LeaseAlert; officer: string; onDone: (msg: string) => void; onError: (e: string | null) => void;
+}) {
+  const { t } = useI18n();
+  const [risk, setRisk] = useState<LeaseRisk | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (alert.simulated) caseApi.leaseRisk(alert.lease_id).then(setRisk).catch(() => setRisk(null));
+  }, [alert]);
+  const act = async (action: 'close' | 'send_to_squad' | 'recommend_halt', done: Key) => {
+    onError(null);
+    if (!note.trim()) { onError(t('note_required')); return; }
+    setBusy(true);
+    try { await alertApi.act(alert.alert_id, { action, actor: officer, note: note.trim() }); onDone(`${alert.lease_id}: ${t(done)}`); }
+    catch (e) { onError((e as Error).message); setBusy(false); }
+  };
+  return <div className="decide-page">
+    <section className="pane decide-summary" aria-label={t('decide_summary')}>
+      <div className="pane-head"><h2>{t('decide_summary')}</h2></div>
+      <div className="metric-grid">
+        <div className="metric"><span>{t('outside_lease')}</span><b>{ha(alert.reason.outside_change_m2)} ha</b></div>
+        <div className="metric"><span>{t('inside_lease')}</span><b>{ha(alert.reason.inside_change_m2)} ha</b></div>
+        {risk && <div className="metric"><span>{t('risk_score')}</span><b><RiskBadge score={risk.score} level={risk.level} /></b></div>}
+      </div>
+      {risk && risk.factors.length > 0 && <ul className="decide-factors">
+        {risk.factors.filter((f) => f.points > 0).map((f) => <li key={f.factor}><b>+{f.points}</b> {f.detail}</li>)}
+      </ul>}
+      <h3>{t('decide_answers')}</h3>
+      <ul className="decide-answers">
+        {STEPS.filter((s) => s !== 'decide').map((s) => {
+          const a = alert.steps?.[s];
+          return <li key={s}><span>{t(`step_${s}` as Key)}</span>
+            <b>{a?.answer ? t(`ans_${a.answer}` as Key) : '–'}</b>{a?.note && <small>{a.note}</small>}</li>;
+        })}
+      </ul>
+      {alert.field_request && <p className="muted">{t('field_request_sent')}: “{alert.field_request}”</p>}
+    </section>
+    <section className="pane decide-actions" aria-label={t('step_decide')}>
+      <div className="pane-head"><h2>{t('q_decide')}</h2></div>
+      <label className="decide-note"><span>{t('decide_note')}</span>
+        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder={t('decide_note_hint')} /></label>
+      <button type="button" className="decide-option" disabled={busy} onClick={() => act('close', 'done_closed')}>
+        <XCircle size={18} /><span><b>{t('act_close')}</b><small>{t('act_close_hint')}</small></span></button>
+      <button type="button" className="decide-option" disabled={busy} onClick={() => act('send_to_squad', 'done_squad')}>
+        <Send size={18} /><span><b>{t('act_squad')}</b><small>{t('act_squad_hint')}</small></span></button>
+      <button type="button" className="decide-option primary" disabled={busy || !alert.simulated} onClick={() => act('recommend_halt', 'done_halt')}>
+        <ShieldAlert size={18} /><span><b>{t('act_halt')}</b><small>{alert.simulated ? t('act_halt_hint') : t('act_halt_real')}</small></span></button>
+    </section>
+  </div>;
+}
