@@ -247,3 +247,24 @@ export const caseApi = {
 
 export const reportUrl = (district?: string) =>
   `${BASE}/reports/executive${district ? `?district=${encodeURIComponent(district)}` : ''}`;
+
+// ---- L5 environmental screening (DATA_CONTRACT section 13)
+export type EcStatus = 'complied' | 'not_complied' | 'partly_complied' | 'not_verified';
+export interface EcCondition {
+  condition_id: string; text: string; auto_status: 'pass' | 'fail' | 'not_automated'; auto_detail: string | null; sources: string[];
+  officer_status: EcStatus | null; officer_note: string | null; officer: string | null; updated_at: string | null;
+}
+export interface LeaseEnvironment {
+  lease_id: string; flags: string[]; value: number; detail: string; sources: string[];
+  change: { record_id: string; source: string; simulated: boolean; before_date: string | null; after_date: string | null; scenes: string[];
+    veg_loss_outside_ha: number; forest_loss_outside_ha: number; new_bare_outside_ha: number; water_change_ha: number };
+  ec: { record_id: string; source: string; ec_number: string; valid_to: string };
+  cto: { record_id: string; source: string; valid_to: string; renewal_applied: boolean };
+  checklist: EcCondition[]; thresholds: { veg_loss_flag_ha: number; water_change_flag_ha: number };
+  simulated: boolean; disclaimer: string;
+}
+export const envApi = {
+  environment: (id: string) => get<LeaseEnvironment>(`/leases/${encodeURIComponent(id)}/environment`),
+  setCondition: (id: string, conditionId: string, body: { officer: string; status: EcStatus; note?: string }) =>
+    send<EcCondition>('PUT', `/leases/${encodeURIComponent(id)}/ec-checklist/${conditionId}`, body),
+};
