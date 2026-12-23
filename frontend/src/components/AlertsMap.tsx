@@ -3,7 +3,7 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AlertTriangle, CircleDot, Clock3, FolderOpen, GitCompareArrows, Mountain, Moon, Satellite, X } from 'lucide-react';
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Point, Polygon, Position } from 'geojson';
-import { api, leaseApi, type AlertProps, type AuditResult, type CandidateProps, type LeaseProps, type LeaseRisk } from '../api';
+import { api, fileUrl, leaseApi, type AlertProps, type AuditResult, type CandidateProps, type Layer, type LeaseProps, type LeaseRisk } from '../api';
 import { createSatelliteImageryProvider, createThemeImageryProvider } from '../mapProviders';
 import { fmtCrore, fmtInt } from '../format';
 import { useI18n } from '../i18n';
@@ -17,6 +17,8 @@ type ChangeAlert = {
 };
 type LegacyAlert = { kind: 'legacy'; key: string; p: AlertProps; at: Position };
 export type MapAlert = ChangeAlert | LegacyAlert;
+const AI_KINDS = ['m1_mine_probability', 'm2_change', 'm3_riverbed_score'] as const;
+type AiKind = typeof AI_KINDS[number];
 
 const rings = (g: Geometry | null | undefined): Position[][] =>
   !g ? [] : g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : [];
@@ -36,7 +38,12 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
   const popRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const baseRef = useRef<Cesium.ImageryLayer | null>(null);
+  const aiRef = useRef<Cesium.ImageryLayer | null>(null);
   const [ready, setReady] = useState(false);
+  const [sites, setSites] = useState<string[]>([]);
+  const [aiSite, setAiSite] = useState('');
+  const [aiKind, setAiKind] = useState<AiKind>('m1_mine_probability');
+  const [aiLayers, setAiLayers] = useState<Layer[]>([]);
   const [mapError, setMapError] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<'theme' | 'satellite'>('satellite');
   const [leases, setLeases] = useState<Fc<Polygon | MultiPolygon, LeaseProps> | null>(null);
@@ -127,6 +134,31 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
     baseRef.current = v.imageryLayers.addImageryProvider(basemap === 'satellite' ? createSatelliteImageryProvider() : createThemeImageryProvider(theme), 0);
     v.scene.requestRender();
   }, [ready, theme, basemap]);
+
+  // AI model maps (M1 mines, M2 new footprint, M3 river sand) for one site, draped on the basemap.
+  useEffect(() => { api.aois().then((fc) => setSites(fc.features.map((f) => f.properties.aoi_id).sort())).catch(() => undefined); }, []);
+  useEffect(() => {
+    let live = true;
+    setAiLayers([]);
+    if (aiSite) api.layers(aiSite).then((l) => live && setAiLayers(l.filter((x) => x.layer_id.includes(':ai:') && x.bounds))).catch((e) => live && setError(String(e)));
+    return () => { live = false; };
+  }, [aiSite]);
+  const aiLayer = aiLayers.filter((l) => l.kind === aiKind).sort((a, b) => (a.acq_date ?? '').localeCompare(b.acq_date ?? '')).at(-1) ?? null;
+  useEffect(() => {
+    const v = viewerRef.current; if (!v || v.isDestroyed()) return;
+    if (aiRef.current) { v.imageryLayers.remove(aiRef.current, true); aiRef.current = null; }
+    if (aiLayer?.bounds) {
+      const layer = Cesium.ImageryLayer.fromProviderAsync(
+        Cesium.SingleTileImageryProvider.fromUrl(fileUrl(aiLayer.url), { rectangle: Cesium.Rectangle.fromDegrees(...aiLayer.bounds) }), {});
+      v.imageryLayers.add(layer); aiRef.current = layer;
+      layer.readyEvent.addEventListener(() => { if (!v.isDestroyed()) v.scene.requestRender(); });
+    }
+    v.scene.requestRender();
+  }, [ready, aiLayer?.layer_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const v = viewerRef.current; const b = aiLayers[0]?.bounds; if (!v || v.isDestroyed() || !b) return;
+    v.camera.flyTo({ destination: Cesium.Rectangle.fromDegrees(...b), duration: 0.8 });
+  }, [ready, aiLayers]);
 
   // Leases by risk (fill strength + dash pattern), audit rings, change patches and earlier alerts.
   useEffect(() => {
@@ -238,6 +270,16 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           <div className="seg">
             <button type="button" className={basemap === 'satellite' ? 'on' : ''} aria-pressed={basemap === 'satellite'} onClick={() => setBasemap('satellite')}>{t('basemap_satellite')}</button>
             <button type="button" className={basemap === 'theme' ? 'on' : ''} aria-pressed={basemap === 'theme'} onClick={() => setBasemap('theme')}>{t('basemap_theme')}</button>
+          </div>
+          <div className="ai-layer-tools">
+            <select className="dialog-select" aria-label={t('ai_site')} value={aiSite} onChange={(e) => setAiSite(e.target.value)}>
+              <option value="">{t('ai_layers_off')}</option>
+              {sites.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
+            </select>
+            {aiSite && <select className="dialog-select" aria-label={t('ai_layer')} value={aiKind} onChange={(e) => setAiKind(e.target.value as AiKind)}>
+              {AI_KINDS.map((k) => <option key={k} value={k}>{t(`ai_${k}`)}</option>)}
+            </select>}
+            {aiSite && <small role="status">{aiLayer ? `${aiLayer.acq_date} · ${t('ai_screening_note')}` : t('ai_no_layer')}</small>}
           </div>
         </div>
         <div className="twin-legend geo-legend" aria-label={t('map_legend')}>

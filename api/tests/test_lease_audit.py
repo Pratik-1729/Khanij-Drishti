@@ -104,6 +104,15 @@ class LeaseAuditPostgisTests(unittest.TestCase):
         self.assertEqual(out["flagged_count"], 1)
         json.dumps(out, default=str)
 
+    def test_change_inside_a_neighbouring_lease_is_not_outside_this_one(self):
+        leases = {f["properties"]["lease_id"]: f for f in lease_features()}
+        ring = leases["MH-CHD-ML-103"]["geometry"]["coordinates"][0][0]
+        x, top = min(p[0] for p in ring) + 0.002, max(p[1] for p in ring)
+        job_id = self._run("MH_Chandrapur_coal", [_square(x, top - 0.0015, 0.001)])   # in 103, within 500 m of 101
+        by_id = {r["lease_id"]: r for r in audit.lease_audit(aoi="MH_Chandrapur_coal", job_id=job_id)["leases"]}
+        self.assertEqual(float(by_id["MH-CHD-ML-101"]["outside_change_m2"]), 0)
+        self.assertGreater(float(by_id["MH-CHD-ML-103"]["inside_change_m2"]), 20000)
+
     def test_derived_asset_is_linked_with_job_token_and_replaced_on_rerun(self):
         from api.app import assets
         from api.app.db import one

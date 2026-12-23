@@ -17,3 +17,7 @@ frontend/dist/
 
 # Demo snapshots
 /backups/
+
+# Trained AI models (large; share separately)
+/models/*
+!/models/.gitkeep

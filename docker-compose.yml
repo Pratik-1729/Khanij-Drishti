@@ -12,7 +12,7 @@ services:
       POSTGRES_DB: khanij
       POSTGRES_USER: khanij
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-khanij}
-    ports: ["5432:5432"]
+    ports: ["${DB_PORT:-5432}:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       # Force TCP readiness: the Postgres entrypoint starts a temporary Unix-socket-only server while initializing.
@@ -77,8 +77,9 @@ services:
     volumes:
       - ${DATA_DIR:-./data}:/data:ro   # filled by scripts/sync_data.ps1 (or .sh)
       - ./api/app:/srv/app             # live code reload while developing
+      - ./models:/models:ro            # trained AI models (ai/README.md)
     command: sh -c "python -m app.load --if-empty && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
-    ports: ["8000:8000"]
+    ports: ["${API_PORT:-8000}:8000"]
     depends_on:
       db: { condition: service_healthy }
       minio: { condition: service_started }
@@ -106,6 +107,7 @@ services:
     volumes:
       - ./api/app:/srv/app             # same code as the api; restart the worker after code changes
       - ${DATA_DIR:-./data}:/data:ro   # stored DEMs for lease.volume jobs
+      - ./models:/models:ro            # trained AI models for change.detect method=ai
     command: python -m app.worker
     depends_on:
       api: { condition: service_healthy }
@@ -117,7 +119,7 @@ services:
       context: ./frontend     # React app, served by nginx; /api is proxied to the api service
       args:
         VITE_TERRAIN_DEMO_ENABLED: ${VITE_TERRAIN_DEMO_ENABLED:-true}
-    ports: ["8080:80"]
+    ports: ["${WEB_PORT:-8080}:80"]
     depends_on:
       api: { condition: service_healthy }
 

@@ -142,7 +142,7 @@ Generated in code by `api/app/leases.py` and loaded with the rest of the seed da
 | `simulated` | always `true` |
 | geometry | MultiPolygon, EPSG:4326 |
 
-Chandrapur boundaries are drawn around real Sentinel-2 change from the 2024-01-08 → 2025-12-28 run so the audit shows each planted case (101 outside, 102 inside only, 103 inside after expiry); Gadchiroli and Nagpur boundaries sit near the AOI centre. None is a real lease boundary. The Gadchiroli (`MH_Surjagarh_Gadchiroli_iron`) and Nagpur (`MH_Nagpur_manganese`) AOI centres are approximate; check them against imagery when their Sentinel-2 scenes are downloaded.
+Chandrapur boundaries sit on the real coal pits in the north-east of the site (moved on 22 December 2026): 101 is the working central pit with 3.9 ha of new clearing outside it, 102 the working north-west pit (cut off by the scene edge, no flagged change), 103 the old workings to the south with 4.3 ha of clearing inside, mostly after its June 2024 expiry; Gadchiroli leases 201 and 202 are drawn on the real Surjagarh mine area (202 has a real pit extension outside its line); 203 and the Nagpur leases sit on ground with no new mining. None is a real lease boundary. The Gadchiroli AOI centre was moved 7.8 km south on 22 December 2026, because the first box missed the mine.
 
 ## 9. Change detection job (`change.detect/1`, Phase 5)
 
@@ -159,7 +159,8 @@ The contract between whatever detects change (today the dBSI/dNDVI baseline in `
 | `dndvi_max` | no | -0.15 | and dNDVI is below this |
 | `min_valid_fraction` | no | 0.6 | reject a scene with fewer clear SCL pixels (classes 2, 4, 5, 6, 7, 11) |
 | `min_area_m2` | no | 2000 | drop smaller polygons |
-| `reflectance_offset` | no | 0 | use -1000 for L2A processing baseline 04.00+ scenes |
+| `reflectance_offset` | no | 0 | use -1000 for L2A processing baseline 04.00+ scenes (`method=ai` uses -1000 when left at 0) |
+| `method` | no | `baseline` | `baseline` = dBSI/dNDVI rule. `ai` = the baseline rule and the trained land model must both agree (`models/khanij_land.onnx`, see `ai/README.md`); needs all seven reflectance bands. Far fewer false alarms, but it misses small pits and mining that starts on bare ground. 503 if the model file is not installed. |
 
 Both scenes are stored in MinIO with SHA-256 before the job is queued. The RabbitMQ envelope carries only `job_id` and `job_type = change.detect`. Job status follows the usual flow: `queued → validating → processing → complete`, or `rejected` with `error_code = invalid_scene_pair` (for example too cloudy or wrong bands), or `failed` after retries.
 
@@ -169,7 +170,7 @@ Both scenes are stored in MinIO with SHA-256 before the job is queued. The Rabbi
 |---|---|
 | `contract_version` | `change.detect/1` |
 | `job_type`, `aoi_id` | `change.detect`, the AOI |
-| `method` | `name` (`s2_dbsi_dndvi`), `version`, `parameters` actually used, `valid_scl_classes` |
+| `method` | `name` (`s2_dbsi_dndvi`, or `khanij_land_unet` with `model_sha256`), `version`, `parameters` actually used, `valid_scl_classes` |
 | `sources` | `[before, after]`: `role`, `filename`, `acquired`, `sha256`, `asset_id`, `crs`, size, `resolution_m`, `valid_fraction` |
 | `grid` | analysis grid (the before scene): `crs`, `resolution_m`, `width`, `height`, `bounds_wgs84` |
 | `summary` | `valid_overlap_fraction`, `changed_pixels`, `changed_area_m2`, `candidate_count`, `candidate_area_m2` |
@@ -194,7 +195,7 @@ Candidate properties: `candidate_id` (`C0001`…), `area_m2`, `pixel_count`, `me
 When a `change.detect` job completes, the worker also saves the run (`change_runs`) and its candidates (`change_candidates`) in PostGIS. The audit then takes, for each lease, the **latest** completed run of its AOI (or the run named by `job_id`) and measures candidate area:
 
 - **inside** the lease polygon: expected mining activity, feeds L2 reconciliation;
-- in the **outside ring**, `buffer_m` wide around the boundary (default: the lease's `audit_buffer_m`, 500 m): a boundary-violation candidate.
+- in the **outside ring**, `buffer_m` wide around the boundary (default: the lease's `audit_buffer_m`, 500 m), leaving out ground inside any other lease: a boundary-violation candidate.
 
 Candidates an officer has marked `rejected`, and candidates smaller than `min_candidate_m2` (default 5,000 m², which drops field and crop noise from the baseline), are left out. Leases are ranked by outside area, then inside area.
 
@@ -239,6 +240,9 @@ The response also lists the `runs` used, `lease_count`, `flagged_count` and a `d
 | `flags` | flagged gaps and failed checks |
 | `thresholds`, `simulated`, `disclaimer` | |
 
+These files now exist for all 9 leases (`ai/make_dispatch.py`), still SIMULATED. `l2/tickets/<lease_id>.parquet` holds one row per truck
+trip, `l2/planted_cases.csv` the planted answers, and `l2/volume_series.csv` the volumes measured from the simulated surveys.
+
 Pass `measured: {volume_m3, uncertainty_m3_1sigma, source}` to use a terrain or survey volume instead of the mock surveys.
 
 ## 12. Risk, halt approval, cases and notices (Phase 7, L6, flows F1/F3)
@@ -258,7 +262,7 @@ Levels: high >= 50, medium >= 25. One fully developed serious violation alone is
 | unaccounted_removal | 50 | 10% measured but not dispatched (once flagged, >5%) |
 | under_declaration | 50 | 15% dispatched but not in MCDR (once flagged) |
 | transit_mismatch | 30 | 10% weighed above e-TP (once flagged) |
-| environmental_flag | 20 | Phase 8; always 0 for now |
+| environmental_flag | 20 | 5 ha of vegetation loss outside, or no valid clearance (section 13) |
 | etp_night_passes | 10 | 20% of passes issued at night |
 
 Each factor returns `value`, `weight`, `points`, `detail` and `sources` (record ids). `rules` repeats the
@@ -332,6 +336,9 @@ scales to 1.0 at 5 ha; no valid EC = 1.0; water change 0.6; EC cap and CTO lapse
 | scenes | source scene ids separated by `;` (cited as sources) |
 | simulated | `true` or `false` |
 | record_id | optional id to cite; default `L5-<lease_id>` |
+| farmland_change_ha | optional, not read by the app: farmland that turned bare, left out of the figures above |
+
+The file now exists for all 9 leases (`ai/env_change.py`), measured from real scenes.
 
 **EC-condition checklist.** Six conditions (EC-01..EC-06); four have automatic checks (production cap,
 vegetation outside, water body, CTO), two are officer-only (green belt, compliance report).

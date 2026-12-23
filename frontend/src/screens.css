@@ -497,3 +497,7 @@
 .env-cond-form select, .env-cond-form input { min-height:30px; padding:0 8px; border:1px solid var(--border); border-radius:7px; color:var(--foreground); background:var(--card); font:inherit; font-size:11px; }
 .env-cond-form input { flex:1; min-width:90px; }
 @media (max-width:900px) { .env-layout { grid-template-columns:1fr; overflow:auto; } .screen-content .screen-page.env-page { overflow:auto; } .env-map { height:260px; } }
+/* AI result picker on the alerts map */
+.ai-layer-tools { display: flex; flex-direction: column; gap: 6px; max-width: 250px; }
+.ai-layer-tools small { padding: 4px 8px; border-radius: 6px; background: var(--card); color: var(--foreground); }
+.alerts-map .twin-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 24px); }

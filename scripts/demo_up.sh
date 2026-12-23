@@ -17,7 +17,7 @@ for a in "$@"; do
   esac
 done
 
-[ -d data/11_synthetic_records ] || { echo "data/ is missing: run ./scripts/sync_data.sh first."; exit 1; }
+[ -d data/11_synthetic_records ] || [ -d data/Data/11_synthetic_records ] || { echo "data/ is missing: run ./scripts/sync_data.sh first."; exit 1; }
 if [ ! -f .env ]; then
   cp .env.example .env
   echo "Created .env from .env.example (development placeholders; fine for a local demo)."

@@ -589,4 +589,12 @@
   "env_cond_EC-04": "Valid Consent to Operate from the State Pollution Control Board.",
   "env_cond_EC-05": "Green belt of 7.5 m along the lease boundary.",
   "env_cond_EC-06": "Half-yearly compliance report submitted to the regional office."
+  "ai_site": "AI results for site",
+  "ai_layer": "AI result",
+  "ai_layers_off": "AI results: off",
+  "ai_no_layer": "No AI result for this site yet",
+  "ai_screening_note": "Screening only; an officer must check",
+  "ai_m1_mine_probability": "Mines found (M1)",
+  "ai_m2_change": "New mine area (M2)",
+  "ai_m3_riverbed_score": "River sand disturbance (M3)"
 }
