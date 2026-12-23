@@ -107,9 +107,27 @@ def search(concept: str, aoi: str) -> list[dict]:
     return sorted(lines.values(), key=lambda d: (-(d["coverage"] or 0), d["id"]))
 
 
+def _earthdata_session():
+    """requests drops the login on cross-host redirects; NASA's sign-in redirects to urs.earthdata.nasa.gov and back,
+    so keep it for hops to or from that host (NASA's recommended pattern)."""
+    import requests
+    from urllib.parse import urlparse
+
+    class EarthdataSession(requests.Session):
+        AUTH_HOST = "urs.earthdata.nasa.gov"
+
+        def rebuild_auth(self, prepared, response):
+            if "Authorization" in prepared.headers:
+                a, b = urlparse(response.request.url).hostname, urlparse(prepared.url).hostname
+                if a != b and self.AUTH_HOST not in (a, b):
+                    del prepared.headers["Authorization"]
+
+    return EarthdataSession()
+
+
 def session(user: str | None):
     import requests
-    s = requests.Session()
+    s = _earthdata_session()
     if os.environ.get("EARTHDATA_TOKEN"):
         s.headers["Authorization"] = f"Bearer {os.environ['EARTHDATA_TOKEN']}"
     elif user or os.environ.get("EARTHDATA_USER"):
