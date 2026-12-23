@@ -782,5 +782,18 @@
   "composite_false": "False colour",
   "liss4_credit_natural": "LISS-IV 5 m © NRSC/ISRO (Bhoonidhi), natural colour with simulated blue (LISS-IV has no blue band)",
   "s2_legend_natural": "Sentinel-2 10 m natural colour (red, green, blue) © ESA Copernicus",
-  "s2_legend_false": "Sentinel-2 10 m false colour (SWIR, NIR, green): vegetation green, bare ground and pits pink-brown"
+  "s2_legend_false": "Sentinel-2 10 m false colour (SWIR, NIR, green): vegetation green, bare ground and pits pink-brown",
+  "view_mode": "View",
+  "view_map": "Map",
+  "view_3d": "3D height view",
+  "view_angle": "View angle",
+  "view_iso": "Isometric",
+  "view_top": "Top down",
+  "rotate_left": "Rotate left",
+  "rotate_right": "Rotate right",
+  "drape": "Surface",
+  "drape_height": "Height colours",
+  "height_x": "Height ×",
+  "height_credit": "Height: global 30 m DEM (AWS Terrain Tiles)",
+  "lease3d_note": "Relief comes from a global ~30 m elevation model, so pits smaller than a few pixels show as shallow dips. Use Measure volume for depth and tonnes."
 }

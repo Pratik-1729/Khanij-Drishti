@@ -11,6 +11,7 @@ import { FlagChip, LeaseTag, RiskBadge, ha } from './leaseShared';
 
 const ChangeReview = lazy(() => import('./ChangeReview'));
 const LeaseAudit = lazy(() => import('./LeaseAudit'));
+const Lease3D = lazy(() => import('./Lease3D'));
 const CollectorCase = lazy(() => import('./CollectorFlow'));
 const TerrainWorkbench = lazy(() => import('./TerrainWorkbench').then((m) => ({ default: m.TerrainWorkbench })));
 const Reconciliation = lazy(() => import('./Reconciliation'));
@@ -154,6 +155,7 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
   const [alert, setAlert] = useState<LeaseAlert | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<OfficerStep>('alert');
+  const [boundaryView, setBoundaryView] = useState<'map' | '3d'>('3d');
   const [answer, setAnswer] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -221,7 +223,14 @@ function OfficerCase({ alertId, district, theme, officer, onExit }: {
     <div className={`guided-body ${step === 'volume' ? 'terrain-content' : ''}`}>
       <Suspense fallback={<div className="pane-empty">{t('loading_workspace')}</div>}>
         {step === 'alert' && <ChangeReview district={scope} officer={officer} leaseId={lease} onLease={noop} theme={theme} />}
-        {step === 'boundary' && <LeaseAudit district={scope} officer={officer} selected={lease} onSelect={noop} onReviewChange={noop} />}
+        {step === 'boundary' && <>
+          <div className="seg boundary-view" role="group" aria-label={t('view_mode')}>
+            <button type="button" className={boundaryView === 'map' ? 'on' : ''} aria-pressed={boundaryView === 'map'} onClick={() => setBoundaryView('map')}>{t('view_map')}</button>
+            <button type="button" className={boundaryView === '3d' ? 'on' : ''} aria-pressed={boundaryView === '3d'} onClick={() => setBoundaryView('3d')}>{t('view_3d')}</button>
+          </div>
+          {boundaryView === '3d' ? <Lease3D leaseId={lease} />
+            : <LeaseAudit district={scope} officer={officer} selected={lease} onSelect={noop} onReviewChange={noop} />}
+        </>}
         {step === 'volume' && <TerrainWorkbench theme={theme} leaseId={lease} officer={officer} onLease={noop} onOpen={noop} />}
         {step === 'records' && <Reconciliation district={scope} leaseId={lease} onLease={noop} />}
         {step === 'environment' && <Environment district={scope} officer={officer} leaseId={lease} onLease={noop} />}
