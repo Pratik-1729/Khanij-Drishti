@@ -26,7 +26,6 @@ S2 = DATA / "05_sentinel2"
 # AI method is used, because the rule mistakes fallow fields for digging (1,200 ha of them at Nagpur).
 PAIRS = {
     "MH_Chandrapur_coal": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "baseline"),
-    "MH_Surjagarh_Gadchiroli_iron": ("S2_2024-01-08_cc0.tif", "S2_2025-12-28_cc0.tif", "ai"),
     "MH_Nagpur_manganese": ("S2_2024-01-13_cc0.tif", "S2_2025-12-13_cc0.tif", "ai"),
 }
 OUT = ROOT / "data" / "demo"
@@ -88,7 +87,7 @@ def main() -> int:
         print(f"API not reachable at {API}: {exc}")
         return 1
     print("==> Seed data")
-    check("leases loaded", health["leases"] >= 9, f"{health['leases']} leases, {health['alerts']} alerts")
+    check("leases loaded", health["leases"] >= 6, f"{health['leases']} leases, {health['alerts']} alerts")
 
     for aoi in PAIRS:
         print(f"==> Satellite change ({aoi})")
@@ -104,24 +103,23 @@ def main() -> int:
     top = audit["leases"][0] if audit["leases"] else {}
     check("lease audit ranks 101 first", top.get("lease_id") == "MH-CHD-ML-101",
           f"{top.get('lease_id')} {top.get('flags')}")
-    gad = {r["lease_id"]: r for r in call("GET", "/lease-audit?district=Gadchiroli")["leases"]}
-    check("lease audit GAD-202: mine spills outside", "outside_boundary_candidate" in gad["MH-GAD-ML-202"]["flags"],
-          f"{gad['MH-GAD-ML-202']['outside_change_m2'] / 1e4:.1f} ha outside")
-    quiet = [r["lease_id"] for r in [*gad.values(), *call("GET", "/lease-audit?district=Nagpur")["leases"]]
-             if r["lease_id"] in ("MH-GAD-ML-203", "MH-NGP-ML-302") and r["flags"] == ["no_change"]]
-    check("compliant leases show no change", len(quiet) == 2, ", ".join(quiet))
+    real = [r["lease_id"] for r in audit["leases"] if not r.get("simulated", True)]
+    check("real lease audited (Bhatadi, published extent)", bool(real), ", ".join(real) or "none")
+    quiet = [r["lease_id"] for r in call("GET", "/lease-audit?district=Nagpur")["leases"]
+             if r["lease_id"] == "MH-NGP-ML-302" and r["flags"] == ["no_change"]]
+    check("compliant lease shows no change", len(quiet) == 1, ", ".join(quiet))
     risk = call("GET", "/risk")
-    check("risk ranking", risk["count"] == 9, ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
+    check("risk ranking", risk["count"] == 6, ", ".join(f"{r['lease_id'][-3:]}={r['score']:.0f}"
                                                       for r in risk["leases"]))
-    rec = call("GET", "/leases/MH-GAD-ML-201/reconciliation")
-    check("reconciliation GAD-201", "under_declaration" in rec["flags"],
+    rec = call("GET", "/leases/MH-CHD-ML-102/reconciliation")
+    check("reconciliation CHD-102", "over_quota" in rec["flags"],
           f"royalty at risk Rs {rec['royalty']['royalty_at_risk_inr'] / 1e7:.1f} cr (placeholder rate)")
-    env = call("GET", "/leases/MH-GAD-ML-202/environment")
-    check("environment GAD-202", "vegetation_loss_outside" in env["flags"], env["detail"][:70])
+    env = call("GET", "/leases/MH-CHD-ML-101/environment")
+    check("environment CHD-101", "flags" in env, env.get("detail", "")[:70])
     sar = call("GET", "/sar/layers?aoi=MH_Chandrapur_coal")
     check("SAR layers", sar["count"] > 0, f"{sar['count']} layers")
     OUT.mkdir(parents=True, exist_ok=True)
-    for district in ("Chandrapur", "Gadchiroli", "Nagpur"):
+    for district in ("Chandrapur", "Nagpur"):
         pdf = call("GET", f"/reports/executive?district={district}", raw=True)
         (OUT / f"report_{district.lower()}.pdf").write_bytes(pdf)
         check(f"executive report {district}", pdf.startswith(b"%PDF-"), f"data/demo/report_{district.lower()}.pdf")

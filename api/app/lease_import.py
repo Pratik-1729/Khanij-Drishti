@@ -33,6 +33,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -265,6 +266,20 @@ def bundled_features() -> tuple[list[dict], list[str]]:
 REAL_AUDIT_BUFFER_M = 500
 
 
+def demo_districts() -> set[str] | None:
+    """DEMO_DISTRICTS (comma-separated, e.g. "Chandrapur,Nagpur") limits which districts' leases are loaded.
+    Unset or "all" loads every district (the tests rely on that)."""
+    raw = os.environ.get("DEMO_DISTRICTS", "").strip()
+    if not raw or raw.lower() == "all":
+        return None
+    return {d.strip().lower() for d in raw.split(",") if d.strip()}
+
+
+def in_demo(district: str | None) -> bool:
+    keep = demo_districts()
+    return keep is None or (district or "").lower() in keep
+
+
 def sync_real_leases(cur) -> int:
     """Upsert the real leases that have an outline into the `leases` table, so Lease audit, Change review and
     Measure volume can check them like the simulated ones (simulated=false). Real leases have no connected
@@ -273,7 +288,7 @@ def sync_real_leases(cur) -> int:
     n = 0
     for f in feats:
         p = f["properties"]
-        if not p.get("aoi_id") or f.get("geometry") is None:
+        if not p.get("aoi_id") or f.get("geometry") is None or not in_demo(p.get("district")):
             continue
         cur.execute(
             """INSERT INTO leases (lease_id, aoi_id, state, district, mineral, mineral_class, lease_type, lessee,
