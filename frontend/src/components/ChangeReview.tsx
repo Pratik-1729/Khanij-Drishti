@@ -5,7 +5,7 @@ import { fileUrl, leaseApi, type CandidateProps, type ChangeRun, type LeaseDetai
 import { useI18n } from '../i18n';
 import { GeoCanvas, GeoImage, GeoPath, ScaleBar, boundsOf, type Bounds } from './GeoCanvas';
 import { nearestS2 } from './LeaseAudit';
-import { ReviewState, SimTag, ha } from './leaseShared';
+import { LeaseTag, ReviewState, ha } from './leaseShared';
 import { SwipeMap, type SwipeBasemap } from './SwipeMap';
 
 type Zoom = 'lease' | 'area';
@@ -105,7 +105,7 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
         <label className="inline-select"><span>{t('lease')}</span>
           <select value={leaseId ?? ''} onChange={(e) => onLease(e.target.value)}>
             {leases?.features.map((f) => <option key={f.properties.lease_id} value={f.properties.lease_id}>
-              {f.properties.lease_id} · {f.properties.mineral}</option>)}
+              {f.properties.lease_id} · {f.properties.mineral}{f.properties.simulated ? '' : ` · ${t('real_lease_tag')}`}</option>)}
           </select></label>
       </div>
     </header>
@@ -160,7 +160,7 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
         {mapFailed && <label className="swipe-slider"><span className="visually-hidden">{t('swipe')}</span>
           <input type="range" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} aria-label={t('swipe')} /></label>}
         <div className="geo-legend">
-          <span><i className="lg-lease" />{t('lease_boundary')} <SimTag /></span>
+          <span><i className="lg-lease" />{t('lease_boundary')} <LeaseTag simulated={lease?.properties.simulated} quality={lease?.properties.boundary_quality} /></span>
           <span><i className="lg-ring" />{t('audit_ring')}</span>
           <span><i className="lg-mask" />{t('change_mask')}</span>
           <span><i className="lg-sel" />{t('selected')}</span>
@@ -198,7 +198,8 @@ export default function ChangeReview({ district, officer, leaseId, onLease, them
           </div>
         </div>}
         <div className="panel-actions">
-          <button className="btn" type="button" onClick={openCase} disabled={!leaseId}><FileText size={15} />{t('open_case_now')}</button>
+          <button className="btn" type="button" onClick={openCase} disabled={!leaseId || lease?.properties.simulated === false}
+            title={lease?.properties.simulated === false ? t('real_lease_no_case') : undefined}><FileText size={15} />{t('open_case_now')}</button>
           {msg && <div className="action-msg" role="status">{msg}</div>}
         </div>
         <div className="disclaimer">{t('audit_disclaimer')}</div>

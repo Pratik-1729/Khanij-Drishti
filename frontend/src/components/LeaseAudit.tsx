@@ -4,7 +4,7 @@ import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson';
 import { fileUrl, leaseApi, type AuditResult, type AuditRow, type CandidateProps, type LeaseDetail, type LeaseRisk, type Layer } from '../api';
 import { useI18n } from '../i18n';
 import { GeoCanvas, GeoImage, GeoPath, ScaleBar, boundsOf } from './GeoCanvas';
-import { FlagChip, ReviewState, RiskBadge, SimTag, ha } from './leaseShared';
+import { FlagChip, LeaseTag, ReviewState, RiskBadge, SimTag, ha, validity } from './leaseShared';
 
 export default function LeaseAudit({ district, officer, selected, onSelect, onReviewChange }: {
   district: string; officer: string; selected: string | null; onSelect: (id: string) => void;
@@ -145,9 +145,10 @@ function LeaseDetailPane({ row, risk, officer, onReviewChange }: { row: AuditRow
     <div className="panel-heading"><h2>{t('lease_details')}</h2>
       <span className={`state-pill ${flagged ? 'review' : 'ok'}`}>{flagged ? t('needs_officer_review') : t('no_boundary_issue')}</span></div>
     <div className="site-card">
-      <div className="site-name">{row.lease_id} <SimTag /></div>
+      <div className="site-name">{row.lease_id} <LeaseTag simulated={row.simulated} quality={row.boundary_quality} /></div>
       <div className="site-sub">{row.lessee}</div>
-      <div className="site-sub">{row.mineral} · {row.district} · {row.lease_area_ha} ha · {t('valid_until')} {row.valid_to}</div>
+      <div className="site-sub">{row.mineral} · {row.district} · {row.lease_area_ha} ha · {validity(row.valid_from, row.valid_to, t('lease_valid'), t('validity_unknown'))}</div>
+      {!row.simulated && <div className="uncertainty">{t('real_lease_audit_note')}</div>}
     </div>
     <div className="metric-grid">
       <div className="metric"><span className="metric-label">{t('change_outside')}</span><strong className="metric-value">{ha(row.outside_change_m2)} ha</strong>
@@ -172,7 +173,7 @@ function LeaseDetailPane({ row, risk, officer, onReviewChange }: { row: AuditRow
     <div className="panel-actions">
       <button className="btn primary" type="button" onClick={() => onReviewChange(row.lease_id)} disabled={!row.job_id}>
         {t('review_change')} <ArrowRight size={15} /></button>
-      <button className="btn" type="button" onClick={openCase} disabled={busy}><FileText size={15} />{t('open_case_now')}</button>
+      <button className="btn" type="button" onClick={openCase} disabled={busy || !row.simulated} title={row.simulated ? undefined : t('real_lease_no_case')}><FileText size={15} />{t('open_case_now')}</button>
       {caseMsg && <div className="action-msg" role="status">{caseMsg}</div>}
     </div>
     <div className="disclaimer">{t('audit_disclaimer')}</div>

@@ -88,7 +88,7 @@ def main() -> int:
         print(f"API not reachable at {API}: {exc}")
         return 1
     print("==> Seed data")
-    check("leases loaded", health["leases"] == 9, f"{health['leases']} leases, {health['alerts']} alerts")
+    check("leases loaded", health["leases"] >= 9, f"{health['leases']} leases, {health['alerts']} alerts")
 
     for aoi in PAIRS:
         print(f"==> Satellite change ({aoi})")

@@ -262,6 +262,39 @@ def bundled_features() -> tuple[list[dict], list[str]]:
     return feats, warnings
 
 
+REAL_AUDIT_BUFFER_M = 500
+
+
+def sync_real_leases(cur) -> int:
+    """Upsert the real leases that have an outline into the `leases` table, so Lease audit, Change review and
+    Measure volume can check them like the simulated ones (simulated=false). Real leases have no connected
+    dispatch records, so reconciliation, risk and the halt queue skip them. Needs migration 0015. Idempotent."""
+    feats, _ = bundled_features()
+    n = 0
+    for f in feats:
+        p = f["properties"]
+        if not p.get("aoi_id") or f.get("geometry") is None:
+            continue
+        cur.execute(
+            """INSERT INTO leases (lease_id, aoi_id, state, district, mineral, mineral_class, lease_type, lessee,
+                 valid_from, valid_to, area_ha, audit_buffer_m, planted_scenario, simulated, boundary_quality,
+                 area_ha_stated, source, source_url, geom)
+               SELECT %s,%s,%s,%s,%s,'major','mining lease',%s,%s,%s, round((ST_Area(g::geography) / 10000)::numeric, 2),
+                      %s, NULL, false, %s,%s,%s,%s, g
+               FROM (SELECT ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326))) AS g) s
+               ON CONFLICT (lease_id) DO UPDATE SET aoi_id=EXCLUDED.aoi_id, state=EXCLUDED.state,
+                 district=EXCLUDED.district, mineral=EXCLUDED.mineral, lessee=EXCLUDED.lessee,
+                 valid_from=EXCLUDED.valid_from, valid_to=EXCLUDED.valid_to, area_ha=EXCLUDED.area_ha,
+                 boundary_quality=EXCLUDED.boundary_quality, area_ha_stated=EXCLUDED.area_ha_stated,
+                 source=EXCLUDED.source, source_url=EXCLUDED.source_url, geom=EXCLUDED.geom
+               WHERE NOT leases.simulated""",
+            (p["lease_id"], p["aoi_id"], p.get("state"), p.get("district"), p["mineral"], p.get("lessee"),
+             p.get("valid_from") or None, p.get("valid_to") or None, REAL_AUDIT_BUFFER_M, p["boundary_quality"],
+             p.get("area_ha_stated"), p["source"], p.get("source_url"), json.dumps(f["geometry"])))
+        n += 1
+    return n
+
+
 def sync_reference_leases(cur) -> int:
     """Replace the reference_leases table with the bundled + dropped-in records. Idempotent."""
     feats, _ = bundled_features()

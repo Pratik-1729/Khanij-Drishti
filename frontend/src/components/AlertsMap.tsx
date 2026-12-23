@@ -8,7 +8,7 @@ import { createSatelliteImageryProvider, createThemeImageryProvider } from '../m
 import { fmtCrore, fmtInt } from '../format';
 import { useI18n } from '../i18n';
 import { boundsOf } from './GeoCanvas';
-import { ReviewState, RiskBadge, SimTag, ha } from './leaseShared';
+import { LeaseTag, ReviewState, RiskBadge, SimTag, ha, validity } from './leaseShared';
 
 type Fc<G extends Geometry, P> = FeatureCollection<G, P>;
 type ChangeAlert = {
@@ -346,11 +346,11 @@ export default function AlertsMap({ district, theme, officer, onLease, onOpen }:
           <div>
             <div className="section-label">{t('permit_check')}</div>
             {(() => { const l = leases?.features.find((f) => f.properties.lease_id === cur.lease_id)?.properties; if (!l) return null;
-              const expired = cur.after && l.valid_to < cur.after;
+              const expired = cur.after && l.valid_to && l.valid_to < cur.after;
               return <ul className="check-list">
-                <li>{expired ? <Clock3 size={13} className="bad" /> : <CircleDot size={13} />}{t('lease_valid')} {l.valid_from} → {l.valid_to}{expired ? ` · ${t('flag_activity_after_lease_expiry')}` : ''}</li>
+                <li>{expired ? <Clock3 size={13} className="bad" /> : <CircleDot size={13} />}{validity(l.valid_from, l.valid_to, t('lease_valid'), t('validity_unknown'))}{expired ? ` · ${t('flag_activity_after_lease_expiry')}` : ''}</li>
                 <li>{cur.location === 'outside' ? <AlertTriangle size={13} className="bad" /> : <CircleDot size={13} />}{t(cur.location === 'outside' ? 'outside_permitted_area' : 'inside_permitted_area')}</li>
-                <li><CircleDot size={13} />{l.lessee} · {l.mineral} <SimTag /></li>
+                <li><CircleDot size={13} />{l.lessee} · {l.mineral} <LeaseTag simulated={l.simulated} quality={l.boundary_quality} /></li>
               </ul>; })()}
           </div>
           <div>

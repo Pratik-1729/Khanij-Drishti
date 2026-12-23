@@ -134,5 +134,21 @@ class LeaseAuditPostgisTests(unittest.TestCase):
         self.assertEqual({tuple(r["flags"]) for r in out["leases"]}, {("no_satellite_pass",)})
 
 
+    def test_real_leases_are_audited_but_never_reconciled(self):
+        from api.app import cases
+        from api.app.reconcile import RecordsUnavailable, verify_lease
+        out = audit.lease_audit(aoi="MH_Chandrapur_coal")
+        real = [r for r in out["leases"] if not r["simulated"]]
+        self.assertEqual([r["lease_id"] for r in real], ["MH-CHD-BHATADI-WCL"])
+        self.assertEqual(real[0]["boundary_quality"], "published_extent")
+        self.assertIsNone(real[0]["valid_to"])
+        self.assertEqual(out["real_leases"], 1)
+        with self.assertRaises(RecordsUnavailable):
+            verify_lease("MH-CHD-BHATADI-WCL", "2024-01", "2025-12")
+        ranked = cases.risk_ranking(aoi="MH_Chandrapur_coal")
+        self.assertNotIn("MH-CHD-BHATADI-WCL", [r["lease_id"] for r in ranked])
+        self.assertEqual(len(ranked), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

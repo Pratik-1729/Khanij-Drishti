@@ -414,6 +414,13 @@ used it. The screen opens on the lease's latest saved run and never measures on 
 Real boundaries are kept apart from the SIMULATED `leases` table. Reconciliation, quota and the halt queue still
 run on the simulated leases, because only they have e-TP / MCDR / survey records.
 
+Since migration 0015, every real lease that has an outline is also upserted into `leases` with `simulated=false`,
+`boundary_quality`, `area_ha_stated`, `source`, `source_url` (at load and at every API start). It then appears in
+Lease audit, Change review and Measure volume, labelled "Real lease · <quality>". Its audit ring only subtracts other
+real leases, so the planted simulated scenarios are unchanged. `valid_from`/`valid_to` may be NULL (not published).
+Reconciliation, `/risk`, the halt scan and the executive report skip real leases; `GET /leases/{id}/reconciliation`
+answers 409 for them, because no dispatch, weighbridge or MCDR records are connected.
+
 | Source | Where | Notes |
 |---|---|---|
 | Curated published records | `api/app/reference_leases/meta.csv` (+ `corners.csv`) | shipped in the image |

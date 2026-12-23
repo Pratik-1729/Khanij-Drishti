@@ -37,3 +37,15 @@ export function SimTag() {
   const { t } = useI18n();
   return <em className="tag sim">{t('simulated')}</em>;
 }
+
+/** "Simulated" for demo leases; "Real lease · <boundary quality>" for leases from published documents. */
+export function LeaseTag({ simulated, quality }: { simulated?: boolean; quality?: string | null }) {
+  const { t } = useI18n();
+  if (simulated !== false) return <SimTag />;
+  return <em className="tag real" title={t('real_lease_tag_hint')}>{t('real_lease_tag')}{quality ? ` · ${t(`quality_${quality}` as never)}` : ''}</em>;
+}
+
+/** Lease validity for display: real leases may have none in their public documents. */
+export function validity(from: string | null | undefined, to: string | null | undefined, label: string, unknown: string) {
+  return from || to ? `${label} ${from ?? '?'} → ${to ?? '?'}` : unknown;
+}

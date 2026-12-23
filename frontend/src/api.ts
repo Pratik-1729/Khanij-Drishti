@@ -62,9 +62,14 @@ export const api = {
 
 // ---- Major-mineral leases, lease audit and change review (DATA_CONTRACT sections 8-10)
 export interface LeaseProps {
-  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string;
-  area_ha: number; planted_scenario: string; audit_buffer_m: number; simulated: boolean;
-  approved_annual_quota_t?: number;
+  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string;
+  /** null for a real lease whose documents give no validity */
+  valid_from: string | null; valid_to: string | null;
+  area_ha: number; planted_scenario: string | null; audit_buffer_m: number; simulated: boolean;
+  approved_annual_quota_t?: number | null;
+  /** real leases only (simulated=false) */
+  boundary_quality?: 'surveyed' | 'digitised' | 'published_extent' | null; area_ha_stated?: number | null;
+  source?: string | null; source_url?: string | null;
 }
 /** REAL lease outline from a published document or a DGM export (reference only, not in the workflow). */
 export interface ReferenceLeaseProps {
@@ -77,8 +82,8 @@ export interface AuditCandidate {
   centroid: Point;
 }
 export interface AuditRow {
-  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string; valid_to: string;
-  planted_scenario: string; simulated: boolean; buffer_m: number; lease_area_ha: number; job_id: string | null;
+  lease_id: string; aoi_id: string; district: string; mineral: string; lessee: string; valid_from: string | null; valid_to: string | null;
+  planted_scenario: string | null; simulated: boolean; boundary_quality?: string | null; buffer_m: number; lease_area_ha: number; job_id: string | null;
   before_date: string | null; after_date: string | null; inside_change_m2: number; outside_change_m2: number;
   candidates: AuditCandidate[]; rank: number; flags: string[];
 }

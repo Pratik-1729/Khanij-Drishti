@@ -21,6 +21,7 @@ import psycopg
 
 from .aois import AOIS, bbox
 from .config import APP_DATA_DIR, DATA_DIR, DATABASE_URL, SYNTH_DIR
+from .lease_import import sync_real_leases
 from .leases import lease_features
 
 DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -98,7 +99,8 @@ def load_leases(cur):
              p["lease_type"], p["lessee"], p["valid_from"], p["valid_to"], p["audit_buffer_m"],
              p["approved_annual_quota_t"], p["approved_monthly_quota_t"], p["planted_scenario"], p["simulated"], json.dumps(f["geometry"])),
         )
-    return len(feats)
+    # REAL leases with a published outline (app/reference_leases/, 14_app_data/leases/) are audited too.
+    return len(feats) + sync_real_leases(cur)
 
 
 ALERT_COLS = ["alert_id", "permit_id", "aoi", "district", "state", "mineral", "measured_volume_m3",

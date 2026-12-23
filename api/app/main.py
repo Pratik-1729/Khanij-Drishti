@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from . import assets as asset_store
 from .aois import AOIS
 from .audit import lease_audit
-from .reconcile import LeaseNotFound, verify_lease
+from .reconcile import LeaseNotFound, RecordsUnavailable, verify_lease
 from . import cases as case_flow
 from . import land_ai, lease_volume
 from .terrain import TerrainInputError
@@ -61,11 +61,12 @@ logger = logging.getLogger("khanijdrishti.api")
 def _sync_reference_leases() -> None:
     """Refill reference_leases from app/reference_leases/ and 14_app_data/leases/. A bad file must not stop the API."""
     from .db import cursor
-    from .lease_import import sync_reference_leases
+    from .lease_import import sync_real_leases, sync_reference_leases
     try:
         with cursor() as cur:
             n = sync_reference_leases(cur)
-        logger.info("reference leases loaded: %s", n)
+            m = sync_real_leases(cur)
+        logger.info("reference leases loaded: %s (%s auditable as real leases)", n, m)
     except Exception:
         logger.exception("Could not load reference leases")
 
@@ -622,6 +623,8 @@ def lease_reconciliation(lease_id: str, start: str = "2024-01", end: str = "2025
         return verify_lease(lease_id, start, end)
     except LeaseNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
+    except RecordsUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/permits/verify", status_code=202, summary="Queue a permits.verify reconciliation job for one lease")
@@ -677,7 +680,7 @@ def _flow(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except (case_flow.NotFound, LeaseNotFound) as exc:
         raise HTTPException(404, str(exc)) from exc
-    except case_flow.WorkflowError as exc:
+    except (case_flow.WorkflowError, RecordsUnavailable) as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
@@ -831,6 +834,8 @@ def lease_environment(lease_id: str, start: str = "2024-01", end: str = "2025-12
         return verify_lease(lease_id, start, end)["environment"]
     except LeaseNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
+    except RecordsUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.put("/leases/{lease_id}/ec-checklist/{condition_id}", summary="Officer records the status of one EC condition")
@@ -916,7 +921,7 @@ def lease_detail(lease_id: str):
         raise HTTPException(404, f"lease {lease_id} not found")
     ring = one("""SELECT ST_AsGeoJSON(ST_Difference(
                       ST_Buffer(geom::geography, audit_buffer_m)::geometry,
-                          (SELECT ST_Union(o.geom) FROM leases o WHERE o.aoi_id = l.aoi_id)), 6)::json AS geometry
+                          (SELECT ST_Union(o.geom) FROM leases o WHERE o.aoi_id = l.aoi_id AND o.simulated = l.simulated)), 6)::json AS geometry
                   FROM leases l WHERE lease_id = %s""", (lease_id,))
     return {"lease": fc["features"][0], "audit_buffer": {"type": "Feature", "geometry": ring["geometry"],
                                                        "properties": {"lease_id": lease_id, "simulated": True}}}
@@ -927,6 +932,8 @@ def _lease_and_ring(lease_id: str) -> tuple[dict, dict]:
         return lease_volume.lease_with_ring(lease_id)
     except LeaseNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
+    except RecordsUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.get("/leases/{lease_id}/dems", summary="Elevation models for a lease: stored global DEMs and uploaded surveys, oldest first")
